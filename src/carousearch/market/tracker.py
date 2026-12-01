@@ -48,6 +48,14 @@ class TrackerRefresh:
     waiting_listing_ids: list[str]  # beyond max_new_details; read on the next refresh
 
 
+@dataclass(frozen=True)
+class FetchedDescriptions:
+    descriptions: dict[str, str | None]  # by listing id, in the order fetched
+    pages_requested: int  # listing pages requested from Carousell (fresh cached pages are not counted)
+    failed_listing_ids: list[str]  # the page could not be fetched
+    not_fetched_listing_ids: list[str]  # not tried because MAX_DETAIL_ERRORS pages failed first
+
+
 async def refresh_tracker(
     client: CarousellClient,
     connection: sqlite3.Connection,
@@ -66,18 +74,21 @@ async def refresh_tracker(
     needing = listings_needing_facts(rows, storage.load_listing_facts(connection, key, listing_ids))
     to_read, waiting = needing[: spec.max_new_details], needing[spec.max_new_details :]
 
-    descriptions, details_fetched, failed_pages, not_fetched = fetch_descriptions(client, connection, to_read, clock)
+    fetched = fetch_descriptions(client, connection, to_read, clock)
     rows_by_id = {row.listing_id: row for row in rows}
-    blocks = {listing_id: tracked_listing_block(rows_by_id[listing_id], text) for listing_id, text in descriptions.items()}
+    blocks = {
+        listing_id: tracked_listing_block(rows_by_id[listing_id], text)
+        for listing_id, text in fetched.descriptions.items()
+    }
     facts_saved, failed_batches = await read_and_save_facts(connection, spec, extractor, key, blocks, clock)
 
     return TrackerRefresh(
         run_ids=run_ids,
         listing_ids=listing_ids,
-        details_fetched=details_fetched,
+        details_fetched=fetched.pages_requested,
         facts_saved=facts_saved,
-        failed_listing_ids=failed_pages + failed_batches,
-        waiting_listing_ids=not_fetched + waiting,
+        failed_listing_ids=fetched.failed_listing_ids + failed_batches,
+        waiting_listing_ids=fetched.not_fetched_listing_ids + waiting,
     )
 
 
@@ -103,18 +114,15 @@ def fetch_descriptions(
     connection: sqlite3.Connection,
     listing_ids: Sequence[str],
     clock: Callable[[], datetime],
-) -> tuple[dict[str, str | None], int, list[str], list[str]]:
-    """Each listing's description from a fresh cached page or from Carousell, in order.
-
-    Returns the descriptions by listing id, the number of pages requested, the listings whose page failed, and the
-    listings not fetched because `MAX_DETAIL_ERRORS` pages failed first.
-    """
+) -> FetchedDescriptions:
+    """Each listing's description from a fresh cached page or from Carousell, in order, until `MAX_DETAIL_ERRORS`
+    pages have failed."""
     descriptions: dict[str, str | None] = {}
     pages_requested = 0
     failed: list[str] = []
     for index, listing_id in enumerate(listing_ids):
         if len(failed) >= MAX_DETAIL_ERRORS:
-            return descriptions, pages_requested, failed, list(listing_ids[index:])
+            return FetchedDescriptions(descriptions, pages_requested, failed, list(listing_ids[index:]))
         now = clock()
         detail = storage.load_cached_listing_detail(connection, listing_id, now, DEFAULT_DETAIL_MAX_AGE)
         if detail is None:
@@ -129,7 +137,7 @@ def fetch_descriptions(
                 continue
             storage.cache_listing_detail(connection, detail, now)
         descriptions[listing_id] = detail.description
-    return descriptions, pages_requested, failed, []
+    return FetchedDescriptions(descriptions, pages_requested, failed, [])
 
 
 async def read_and_save_facts(
@@ -162,14 +170,14 @@ async def read_and_save_facts(
     return saved, failed
 
 
-def load_tracked_listings(connection: sqlite3.Connection, spec: TrackerSpec, fields_key: str) -> list[TrackedListing]:
-    """The listings of each search's latest finished harvest, each with its stored facts or None. No Carousell
-    request, no model call."""
+def load_tracked_listings(connection: sqlite3.Connection, spec: TrackerSpec, key: str) -> list[TrackedListing]:
+    """The listings of each search's latest finished harvest, each with its facts stored under `key` (fields_key) or
+    None. No Carousell request, no model call."""
     listing_ids: dict[str, None] = {}  # insertion-ordered set
     for run in latest_tracker_runs(connection, spec):
         listing_ids.update(dict.fromkeys(storage.load_run_listing_ids(connection, run.id)))
     rows = storage.load_listing_rows(connection, list(listing_ids))
-    facts = storage.load_listing_facts(connection, fields_key, list(listing_ids))
+    facts = storage.load_listing_facts(connection, key, list(listing_ids))
     return [TrackedListing(row, facts[row.listing_id].facts if row.listing_id in facts else None) for row in rows]
 
 
