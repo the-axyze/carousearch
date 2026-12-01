@@ -44,7 +44,7 @@ class TrackerRefresh:
     listing_ids: list[str]  # the union of the runs, first occurrence first
     details_fetched: int  # listing pages requested from Carousell (fresh cached pages are not counted)
     facts_saved: int
-    failed_listing_ids: list[str]  # page or model failed; read again on the next refresh
+    failed_listing_ids: list[str]  # page or model failed, or the model left it out; read again on the next refresh
     waiting_listing_ids: list[str]  # beyond max_new_details; read on the next refresh
 
 
@@ -149,7 +149,8 @@ async def read_and_save_facts(
     clock: Callable[[], datetime],
 ) -> tuple[int, list[str]]:
     """Read the spec's fields from each listing block in batches and store them: the number of listings saved and
-    the listings whose batch failed. A listing the model leaves out of its answer gets all-null facts."""
+    the listings not saved (their batch failed, or the model left them out of its answer), to read again on the next
+    refresh. A listing the model answers with every field null is saved."""
     from pydantic_ai.exceptions import AgentRunError  # Imported here so loading a report does not pay for Pydantic AI
 
     saved = 0
@@ -164,7 +165,10 @@ async def read_and_save_facts(
         answers_by_id = {str(row.get("listing_id")): row for row in answer_rows}
         extracted_at = clock()
         for listing_id in batch:
-            facts = typed_facts(spec.fields, answers_by_id.get(listing_id, {}))
+            if listing_id not in answers_by_id:
+                failed.append(listing_id)
+                continue
+            facts = typed_facts(spec.fields, answers_by_id[listing_id])
             storage.save_listing_facts(connection, key, listing_id, facts, extracted_at)
             saved += 1
     return saved, failed

@@ -155,11 +155,33 @@ def test_first_refresh_reads_every_listing(connection) -> None:
 
     assert result.listing_ids == ["1", "2", "3", "4", "5", "6", "7", "8"]
     assert result.details_fetched == 8
-    assert result.facts_saved == 8
-    assert result.failed_listing_ids == [] and result.waiting_listing_ids == []
+    assert result.facts_saved == 7
+    assert result.failed_listing_ids == ["8"] and result.waiting_listing_ids == []
     facts = stored_facts(connection, extractor)
     assert facts["1"] == {"kind": "whole", "variant": "A"}
-    assert facts["8"] == {"kind": None, "variant": None}
+    assert "8" not in facts
+
+
+def test_a_listing_left_out_by_the_model_is_read_again_next_time(connection) -> None:
+    first_extractor = FakeExtractor(all_whole(["1", "2", "3"]))
+    refresh(TrackerCarousell({None: search_page(["1", "2", "3", "4"], None)}), connection, first_extractor)
+    second_extractor = FakeExtractor(all_whole(["4"]))
+
+    result = refresh(TrackerCarousell({None: search_page(["1", "2", "3", "4"], None)}), connection, second_extractor,
+                     clock_time=NOW + timedelta(hours=1))
+
+    assert second_extractor.calls == [["4"]]
+    assert result.facts_saved == 1
+    assert result.failed_listing_ids == []
+
+
+def test_a_listing_answered_with_every_field_null_is_saved(connection) -> None:
+    extractor = FakeExtractor({"1": {"kind": None, "variant": None}})
+
+    result = refresh(TrackerCarousell({None: search_page(["1"], None)}), connection, extractor)
+
+    assert result.facts_saved == 1
+    assert stored_facts(connection, extractor)["1"] == {"kind": None, "variant": None}
 
 
 def test_second_refresh_reads_nothing_and_requests_no_page(connection) -> None:
@@ -192,7 +214,7 @@ def test_max_new_details_leaves_the_rest_waiting(connection) -> None:
     spec = SPEC.model_copy(update={"max_new_details": 3})
     carousell = TrackerCarousell(two_pages())
 
-    result = refresh(carousell, connection, FakeExtractor({}), spec=spec)
+    result = refresh(carousell, connection, FakeExtractor(all_whole(["1", "2", "3"])), spec=spec)
 
     assert carousell.detail_requests == ["1", "2", "3"]
     assert result.facts_saved == 3
