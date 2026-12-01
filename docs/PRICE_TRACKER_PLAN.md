@@ -238,7 +238,7 @@ def months_until(month_key: str, now: datetime) -> int | None  # whole months fr
       "name": "listing_kind",
       "type": "enum",
       "enum_values": ["one_bike_full_price", "deposit_or_instalment_price", "several_bikes", "not_a_bike_for_sale"],
-      "hint": "What the post offers. one_bike_full_price: one motorcycle, and the listed price is its full selling price. deposit_or_instalment_price: the listed price is a down payment, a deposit or a monthly instalment. several_bikes: more than one motorcycle or model is offered. not_a_bike_for_sale: a wanted ad, a rental, parts, accessories or a sold notice."
+      "hint": "What the post offers. one_bike_full_price: one motorcycle at its full selling price. deposit_or_instalment_price: the price is a deposit, down payment or monthly instalment. several_bikes: more than one motorcycle or model. not_a_bike_for_sale: a wanted ad, rental, parts, accessories or sold notice."
     },
     {
       "name": "variant",

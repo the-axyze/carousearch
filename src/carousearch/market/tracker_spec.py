@@ -1,0 +1,90 @@
+"""A tracker spec: the searches to harvest for one tracked item, the fields to read from each listing, which listings
+to keep and how to group them. One JSON file per tracker, in <data dir>/trackers/.
+
+The model and its validators are pure. `load_tracker_spec` and `list_tracker_specs` read files.
+"""
+
+import logging
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from carousearch.agent.extraction import FieldSpec
+from carousearch.filters.schema import SearchRequest
+from carousearch.market.limits import HarvestLimits
+
+logger = logging.getLogger(__name__)
+
+TRACKERS_DIR_NAME = "trackers"  # inside the data folder
+
+
+class KeepRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field: str  # the name of an enum field in TrackerSpec.fields
+    values: list[str]  # a listing is kept when its value for that field is one of these
+
+
+class TrackerSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[a-z0-9-]{1,40}$")  # the file name and the URL part
+    title: str = Field(min_length=1, max_length=60)  # shown as the page heading
+    searches: list[SearchRequest] = Field(min_length=1, max_length=3)
+    limits: HarvestLimits = Field(default_factory=HarvestLimits)
+    fields: list[FieldSpec] = Field(min_length=1, max_length=8)
+    keep: KeepRule | None = None
+    group_by: list[str] = Field(min_length=1, max_length=2)  # field names; a date field groups by month
+    max_new_details: int = Field(default=150, ge=1, le=300)  # listing pages fetched in one refresh at most
+
+    @field_validator("searches")
+    @classmethod
+    def searches_start_at_page_one(cls, searches: list[SearchRequest]) -> list[SearchRequest]:
+        if any(search.page_cursor is not None for search in searches):
+            raise ValueError("searches in a tracker spec must not have a page_cursor")
+        return searches
+
+    @field_validator("fields")
+    @classmethod
+    def field_names_are_unique(cls, fields: list[FieldSpec]) -> list[FieldSpec]:
+        names = [field.name for field in fields]
+        if len(names) != len(set(names)):
+            raise ValueError("field names must be unique")
+        return fields
+
+    @model_validator(mode="after")
+    def group_by_and_keep_name_fields(self) -> "TrackerSpec":
+        fields_by_name = {field.name: field for field in self.fields}
+        for name in self.group_by:
+            if name not in fields_by_name:
+                raise ValueError(f"group_by names {name!r}, which is not a field")
+        if self.keep is not None:
+            keep_field = fields_by_name.get(self.keep.field)
+            if keep_field is None or keep_field.type != "enum":
+                raise ValueError(f"keep.field {self.keep.field!r} must name a field of type enum")
+            unknown_values = [value for value in self.keep.values if value not in (keep_field.enum_values or [])]
+            if unknown_values:
+                raise ValueError(f"keep.values {unknown_values} are not among the enum_values of {keep_field.name!r}")
+        return self
+
+
+def load_tracker_spec(path: Path) -> TrackerSpec:
+    """A TrackerSpec from a JSON file; an unreadable file raises ValueError and an invalid spec ValidationError."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"could not read the tracker spec: {error}") from error
+    # Malformed JSON also surfaces as a ValidationError.
+    return TrackerSpec.model_validate_json(text)
+
+
+def list_tracker_specs(directory: Path) -> list[TrackerSpec]:
+    """Every valid spec in the folder, sorted by name; an invalid file is skipped with a warning, a missing folder
+    gives an empty list."""
+    specs: list[TrackerSpec] = []
+    for path in sorted(directory.glob("*.json")):
+        try:
+            specs.append(load_tracker_spec(path))
+        except (ValidationError, ValueError) as error:
+            logger.warning("Skipped the tracker spec %s: %s", path.name, error)
+    return sorted(specs, key=lambda spec: spec.name)
