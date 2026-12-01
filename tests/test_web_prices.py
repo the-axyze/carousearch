@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
+from test_price_ranges import tracked
 
 from carousearch import storage
 from carousearch.carousell.parse import parse_search_response
@@ -20,9 +21,11 @@ from carousearch.market.hashing import search_request_hash
 from carousearch.market.price_ranges import TrackedListing, price_range_report
 from carousearch.market.tracker_spec import TrackerSpec
 from carousearch.screening.pipeline import ScreeningServices
-from carousearch.storage import ListingRow
 from carousearch.web.app import WebSettings, create_app
+from carousearch.web.price_bars import RangeBar
 from carousearch.web.price_view_models import (
+    SectionView,
+    TrackerPageView,
     field_heading,
     format_updated,
     month_label,
@@ -307,34 +310,123 @@ def test_whole_dollars() -> None:
     assert whole_dollars(None) == "-"
 
 
-def make_tracked(expiry: str | None) -> TrackedListing:
-    row = ListingRow(
-        listing_id="1", title="Listing 1", price=100.0, currency="SGD", price_display="S$100", condition=None,
-        condition_label=None, like_count=0, seller_username=None, seller_id=None, thumbnail_url=None,
-        listing_url="https://www.carousell.sg/p/1/", posted_or_bumped_at=None, posted_or_bumped_kind=None,
-        content_hash="hash", first_seen_at=NOW, last_seen_at=NOW, last_changed_at=NOW,
+def page_view(spec: TrackerSpec, items: list[TrackedListing], section_key: str | None = None) -> TrackerPageView:
+    return tracker_page_view(price_range_report(spec, items, NOW), NOW, section_key)
+
+
+def shown_view(spec: TrackerSpec, items: list[TrackedListing]) -> SectionView:
+    section = page_view(spec, items).section
+    assert section is not None
+    return section
+
+
+THREE_SECTIONS = [
+    tracked("1", 100.0, variant="A"),
+    tracked("2", 200.0, variant="A&B"),
+    tracked("3", 300.0, variant="A&B"),
+    tracked("4", 400.0, variant="B"),
+    tracked("5", 500.0, variant="B"),
+]
+
+
+def test_section_chips_link_each_section_and_select_the_largest_by_default() -> None:
+    view = page_view(SPEC, THREE_SECTIONS)
+
+    assert view.counts == "5 listings · 0 excluded · updated 1 Dec 10:05"
+    assert [(chip.label, chip.count, chip.url, chip.selected) for chip in view.chips] == [
+        ("A", 1, "/prices/test-tracker?section=A", False),
+        ("A&B", 2, "/prices/test-tracker?section=A%26B", True),  # the first of the two largest
+        ("B", 2, "/prices/test-tracker?section=B", False),
+    ]
+    assert view.section is not None and view.section.label == "A&B"
+
+
+def test_a_section_key_picks_its_section_and_chip() -> None:
+    view = page_view(SPEC, THREE_SECTIONS, "B")
+
+    assert [chip.selected for chip in view.chips] == [False, False, True]
+    assert view.section is not None and view.section.summary == "2 · S$400 to S$500"
+
+
+def test_an_unknown_section_key_falls_back_to_the_largest_section() -> None:
+    view = page_view(SPEC, THREE_SECTIONS, "nope")
+
+    assert view.section is not None and view.section.label == "A&B"
+
+
+def test_one_section_has_no_chips_and_no_section_has_no_view() -> None:
+    assert page_view(SPEC, [tracked("1", 100.0)]).chips == []
+    view = page_view(SPEC, [])
+    assert (view.chips, view.section) == ([], None)
+
+
+def test_bar_groups_are_years_with_unknown_last() -> None:
+    section = shown_view(
+        SPEC,
+        [
+            tracked("1", 4000.0, expiry="2029-01-15"),
+            tracked("2", 6000.0, expiry="2029-06-01"),
+            tracked("3", 8000.0, expiry="2029-06-20"),
+            tracked("4", 3000.0, expiry="2030-02-01"),
+            tracked("5", 5000.0, expiry=None),
+        ],
     )
-    return TrackedListing(row, {"kind": "whole", "variant": "A", "expiry": expiry})
+
+    assert section.column == "expiry"
+    assert [tick.label for tick in section.ticks] == ["3k", "4k", "5k", "6k", "7k", "8k"]
+    assert [(bar.label, bar.anchor, bar.count) for bar in section.bars] == [
+        ("2029", "group-2029", 3),
+        ("2030", "group-2030", 1),
+        ("unknown", "group-unknown", 1),
+    ]
+    first_bar = section.bars[0]
+    assert (first_bar.range, first_bar.median) == ("S$4,000 to S$8,000", "S$6,000")
+    assert first_bar.bar == RangeBar(left=20, right=100, median=60)
 
 
-def test_two_field_grouping_has_a_row_per_range_with_months() -> None:
-    report = price_range_report(SPEC, [make_tracked("2027-02-01")], NOW)
+def test_bar_text_for_one_price_and_no_median_below_three_prices() -> None:
+    section = shown_view(
+        SPEC,
+        [
+            tracked("1", 100.0, expiry="2029-01-15"),
+            tracked("2", 200.0, expiry="2030-01-15"),
+            tracked("3", 300.0, expiry="2030-02-15"),
+        ],
+    )
 
-    view = tracker_page_view(report, NOW)
-
-    assert view.counts == "1 listings · 0 excluded · updated 1 Dec 10:05"
-    section = view.sections[0]
-    assert (section.label, section.summary, section.column) == ("A", "1 · S$100 to S$100", "expiry")
-    first_row = section.rows[0]
-    assert (first_row.label, first_row.months, first_row.count, first_row.median) == ("Feb 2027", "2 mo", 1, "S$100")
-    assert first_row.listings[0].url == "https://www.carousell.sg/p/1/"
+    assert [(bar.range, bar.median, bar.bar.median) for bar in section.bars] == [
+        ("S$100", "", None),
+        ("S$200 to S$300", "", None),
+    ]
 
 
-def test_one_field_grouping_has_one_all_row_per_section() -> None:
+def test_posts_follow_the_groups_with_the_anchor_on_each_first_post() -> None:
+    section = shown_view(
+        SPEC,
+        [
+            tracked("1", 300.0, expiry="2029-06-01"),
+            tracked("2", 100.0, expiry="2029-01-15"),
+            tracked("3", 200.0, expiry="2029-01-20"),
+            tracked("4", 400.0, expiry=None),
+        ],
+    )
+
+    assert [(post.anchor, post.when, post.months, post.price, post.title) for post in section.posts] == [
+        ("group-2029", "Jan 2029", "25 mo", "S$100", "Listing 2"),
+        ("", "Jan 2029", "25 mo", "S$200", "Listing 3"),
+        ("", "Jun 2029", "30 mo", "S$300", "Listing 1"),
+        ("group-unknown", "unknown", "", "S$400", "Listing 4"),
+    ]
+    assert section.posts[0].url == "https://www.carousell.sg/p/2/"
+
+
+def test_one_field_grouping_has_one_all_bar_and_posts_without_a_month() -> None:
     spec = TrackerSpec.model_validate({**SPEC_VALUES, "group_by": ["variant"]})
 
-    section = tracker_page_view(price_range_report(spec, [make_tracked(None)], NOW), None).sections[0]
+    section = shown_view(spec, [tracked("1", 100.0), tracked("2", 200.0)])
 
     assert section.column == ""
-    assert [row.label for row in section.rows] == ["all"]
-    assert section.rows[0].months == ""
+    assert [(bar.label, bar.anchor, bar.count, bar.range) for bar in section.bars] == [
+        ("all", "group-all", 2, "S$100 to S$200")
+    ]
+    assert [(post.anchor, post.when, post.months) for post in section.posts] == [("group-all", "", ""), ("", "", "")]
