@@ -1,5 +1,6 @@
 """A tracker spec: the searches to harvest for one tracked item, the fields to read from each listing, which listings
-to keep and how to group them. One JSON file per tracker, in <data dir>/trackers/.
+to keep and how to group them (one to three group_by fields; with three, the first splits the tracker into groups shown
+one at a time). One JSON file per tracker, in <data dir>/trackers/.
 
 The model, its validators and `spec_name_for` are pure. `load_tracker_spec`, `list_tracker_specs`, `find_tracker_spec`
 and `save_tracker_spec` do file I/O.
@@ -38,7 +39,8 @@ class TrackerSpec(BaseModel):
     limits: HarvestLimits = Field(default_factory=HarvestLimits)
     fields: list[FieldSpec] = Field(min_length=1, max_length=8)
     keep: KeepRule | None = None
-    group_by: list[str] = Field(min_length=1, max_length=2)  # field names; a date field groups by month
+    # field names; a date field groups by month; with three, the first splits the tracker into groups
+    group_by: list[str] = Field(min_length=1, max_length=3)
     max_new_details: int = Field(default=150, ge=1, le=300)  # listing pages fetched in one refresh at most
 
     @field_validator("searches")

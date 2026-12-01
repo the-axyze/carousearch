@@ -6,6 +6,10 @@ The order of operations is fixed: de-duplicate by listing id, set aside listings
 (sections) and second field (ranges). The counts add up: harvested = kept + excluded + unread + unpriced. There is
 no outlier removal: the keep rule and the searches' price_min do that job, and every listing stays visible under its
 group. Statistics are market.analysis's price_stats.
+
+A spec may name a third group_by field. The report does nothing with it: it groups by the first two. With three, the
+first field splits the tracker into groups (`has_group_index`), and `group_report` gives one group's report, grouped
+by the other two. `excluded_listings` lists the read listings the keep rule set aside.
 """
 
 import re
@@ -75,12 +79,49 @@ def price_range_report(spec: TrackerSpec, tracked: Sequence[TrackedListing], now
 
 
 def group_value(field: FieldSpec, value: Any) -> str:
-    """The group a fact value falls in: a date field by month ("YYYY-MM"), a missing value "unknown"."""
+    """The group a fact value falls in: a date field by month ("YYYY-MM"), a text field in capitals with single
+    spaces, a missing value "unknown"."""
     if value is None:
         return UNKNOWN_KEY
     if field.type == "date":
         return str(value)[:7]
+    if field.type == "str":
+        return " ".join(str(value).split()).upper() or UNKNOWN_KEY
     return str(value)
+
+
+def has_group_index(spec: TrackerSpec) -> bool:
+    """A spec with three group_by fields: its first field splits the tracker into groups shown one at a time."""
+    return len(spec.group_by) == 3
+
+
+def listings_in_group(spec: TrackerSpec, tracked: Sequence[TrackedListing], group_key: str) -> list[TrackedListing]:
+    """The read listings whose value of the first group_by field falls in `group_key`."""
+    field = _field(spec, spec.group_by[0])
+    return [
+        item
+        for item in tracked
+        if item.facts is not None and group_value(field, item.facts.get(field.name)) == group_key
+    ]
+
+
+def group_report(
+    spec: TrackerSpec, tracked: Sequence[TrackedListing], group_key: str, now: datetime
+) -> PriceRangeReport:
+    """The report of one group of the first group_by field, grouped by the remaining fields. Its counts are the
+    group's own; its spec is a copy of `spec` with the first group_by field left out."""
+    narrowed = spec.model_copy(update={"group_by": spec.group_by[1:]})
+    return price_range_report(narrowed, listings_in_group(spec, tracked, group_key), now)
+
+
+def excluded_listings(spec: TrackerSpec, tracked: Sequence[TrackedListing]) -> list[TrackedListing]:
+    """The read listings the keep rule did not match, de-duplicated by id, ordered by the keep field's group value
+    and then by price (no price last). Empty without a keep rule."""
+    if spec.keep is None:
+        return []
+    read = [item for item in _unique_by_id(tracked) if item.facts is not None]
+    excluded = sorted((item for item in read if not _is_kept(spec, item)), key=_price_order)
+    return [item for _, members in _grouped(_field(spec, spec.keep.field), excluded) for item in members]
 
 
 def months_until(month_key: str, now: datetime) -> int | None:
@@ -137,6 +178,11 @@ def _unique_by_id(tracked: Sequence[TrackedListing]) -> list[TrackedListing]:
             seen_ids.add(item.row.listing_id)
             unique.append(item)
     return unique
+
+
+def _price_order(item: TrackedListing) -> tuple[bool, float]:
+    """Price ascending, no price last."""
+    return (item.row.price is None, float(item.row.price or 0))
 
 
 def _stats(rows: list[ListingRow]) -> PriceStats:

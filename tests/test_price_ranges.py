@@ -1,10 +1,20 @@
-"""Unit tests for market.price_ranges (pure): counts, grouping, month keys and months_until."""
+"""Unit tests for market.price_ranges (pure): counts, grouping, month keys, months_until, one group's report and
+the excluded listings."""
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from carousearch.agent.extraction import FieldSpec
-from carousearch.market.price_ranges import TrackedListing, group_value, months_until, price_range_report
+from carousearch.market.price_ranges import (
+    TrackedListing,
+    excluded_listings,
+    group_report,
+    group_value,
+    has_group_index,
+    listings_in_group,
+    months_until,
+    price_range_report,
+)
 from carousearch.market.tracker_spec import TrackerSpec
 from carousearch.storage import ListingRow
 
@@ -24,8 +34,13 @@ SPEC_VALUES: dict[str, Any] = {
 }
 TWO_FIELD_SPEC = TrackerSpec.model_validate(SPEC_VALUES)
 ONE_FIELD_SPEC = TrackerSpec.model_validate({**SPEC_VALUES, "group_by": ["variant"]})
+ITEM_FIELD_VALUES = {"name": "item", "type": "str", "hint": "The item stated."}
+THREE_FIELD_SPEC = TrackerSpec.model_validate(
+    {**SPEC_VALUES, "fields": [*SPEC_VALUES["fields"], ITEM_FIELD_VALUES], "group_by": ["item", "variant", "expiry"]}
+)
 EXPIRY = TWO_FIELD_SPEC.fields[2]
 VARIANT = TWO_FIELD_SPEC.fields[1]
+ITEM = THREE_FIELD_SPEC.fields[3]
 
 
 def make_row(listing_id: str, price: float | None) -> ListingRow:
@@ -53,9 +68,10 @@ def make_row(listing_id: str, price: float | None) -> ListingRow:
 
 def tracked(
     listing_id: str, price: float | None, kind: str | None = "whole", variant: str | None = "A",
-    expiry: str | None = "2029-01-15",
+    expiry: str | None = "2029-01-15", item: str | None = None,
 ) -> TrackedListing:
-    return TrackedListing(make_row(listing_id, price), {"kind": kind, "variant": variant, "expiry": expiry})
+    facts = {"kind": kind, "variant": variant, "expiry": expiry, "item": item}
+    return TrackedListing(make_row(listing_id, price), facts)
 
 
 def unread(listing_id: str, price: float | None = 100.0) -> TrackedListing:
@@ -165,3 +181,70 @@ def test_months_until_uses_singapore_time() -> None:
 def test_months_until_of_a_key_that_is_not_a_month() -> None:
     assert months_until("unknown", NOW) is None
     assert months_until("A", NOW) is None
+
+
+def test_group_value_of_a_text_field_ignores_case_and_spacing() -> None:
+    assert group_value(ITEM, " v3 ") == "V3"
+    assert group_value(ITEM, "a  b") == "A B"
+    assert group_value(ITEM, "") == "unknown"
+    assert group_value(ITEM, None) == "unknown"
+
+
+def test_has_group_index() -> None:
+    assert has_group_index(THREE_FIELD_SPEC)
+    assert not has_group_index(TWO_FIELD_SPEC)
+    assert not has_group_index(ONE_FIELD_SPEC)
+
+
+def test_listings_in_group() -> None:
+    items = [
+        tracked("1", 100.0, item="v3"),
+        tracked("2", 200.0, item=" V3 "),
+        tracked("3", 300.0, item="other"),
+        tracked("4", 400.0, item=None),
+        unread("5"),
+    ]
+
+    assert [item.row.listing_id for item in listings_in_group(THREE_FIELD_SPEC, items, "V3")] == ["1", "2"]
+    assert [item.row.listing_id for item in listings_in_group(THREE_FIELD_SPEC, items, "unknown")] == ["4"]
+
+
+def test_group_report_groups_one_group_by_the_other_two_fields() -> None:
+    items = [
+        tracked("1", 300.0, variant="A", expiry="2029-01-15", item="v3"),
+        tracked("2", 100.0, variant="A", expiry="2029-06-01", item="V3"),
+        tracked("3", 200.0, variant="B", expiry="2030-01-01", item="v3"),
+        tracked("4", 250.0, kind="part", item="v3"),
+        tracked("5", 900.0, item="other"),
+        unread("6"),
+    ]
+
+    report = group_report(THREE_FIELD_SPEC, items, "V3", NOW)
+
+    assert report.spec.group_by == ["variant", "expiry"]
+    assert [section.key for section in report.sections] == ["A", "B"]
+    assert [price_range.key for price_range in report.sections[0].ranges] == ["2029-01", "2029-06"]
+    assert (report.harvested_count, report.kept_count, report.excluded_count, report.unread_count) == (4, 3, 1, 0)
+    assert THREE_FIELD_SPEC.group_by == ["item", "variant", "expiry"]  # the tracker's own spec is unchanged
+
+
+def test_excluded_listings_are_the_read_listings_the_keep_rule_set_aside() -> None:
+    items = [
+        tracked("1", 100.0),
+        tracked("2", 300.0, kind="part"),
+        tracked("3", None, kind="part"),
+        tracked("4", 200.0, kind="part"),
+        tracked("4", 200.0, kind="part"),  # a duplicate id once
+        tracked("5", 50.0, kind=None),
+        unread("6"),
+    ]
+
+    excluded = excluded_listings(TWO_FIELD_SPEC, items)
+
+    assert [item.row.listing_id for item in excluded] == ["4", "2", "3", "5"]  # by value, "unknown" last; by price
+
+
+def test_without_a_keep_rule_nothing_is_excluded() -> None:
+    spec = TrackerSpec.model_validate({**SPEC_VALUES, "keep": None})
+
+    assert excluded_listings(spec, [tracked("1", 100.0, kind="part")]) == []

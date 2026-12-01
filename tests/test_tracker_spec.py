@@ -64,6 +64,16 @@ def test_every_group_by_name_must_be_a_field():
         TrackerSpec.model_validate(spec_values(group_by=["variant", "colour"]))
 
 
+def test_group_by_may_name_three_fields_but_not_four():
+    fields = spec_values()["fields"] + [{"name": "item", "type": "str", "hint": "The item stated."}]
+
+    spec = TrackerSpec.model_validate(spec_values(fields=fields, group_by=["item", "variant", "expiry"]))
+
+    assert spec.group_by == ["item", "variant", "expiry"]
+    with pytest.raises(ValidationError, match="group_by"):
+        TrackerSpec.model_validate(spec_values(fields=fields, group_by=["item", "variant", "expiry", "kind"]))
+
+
 def test_keep_field_must_be_a_field():
     with pytest.raises(ValidationError, match="type enum"):
         TrackerSpec.model_validate(spec_values(keep={"field": "missing", "values": ["whole"]}))
