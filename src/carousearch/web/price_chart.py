@@ -1,7 +1,8 @@
-"""The price chart of /prices/{name}: one dot per kept listing, price against the tracker's date field by month, one
-small panel per section, every panel on the same two axes. Pure: a report in, frozen dataclasses out. Positions are
-in the viewBox units of one panel (0 0 320 200), rounded to 1 decimal place. Listings without a month sit in a
-"no date" lane at the right edge.
+"""The price chart of /prices/{name}: one wide plot with a dot per kept listing, price against the tracker's date
+field by month; each dot knows its section, which the page's chips pick out. Pure: a report in, frozen dataclasses
+out. x is a percentage of the plot's width (rounded to 2 decimal places), so the plot stretches from a phone to a
+desktop; y is in pixels of a fixed height (rounded to 1 decimal place). Listings without a month sit in a "no date"
+lane at the right edge.
 """
 
 import itertools
@@ -14,15 +15,13 @@ from carousearch.market.tracker_spec import TrackerSpec
 from carousearch.storage import ListingRow
 from carousearch.web.price_view_models import ALL_ROW_LABEL, field_heading, month_label, whole_dollars
 
-VIEW_WIDTH = 320
-VIEW_HEIGHT = 200
-PLOT_LEFT = 40  # room for the price labels
-PLOT_RIGHT = 312  # right edge of the dated area when there is no "no date" lane
-PLOT_TOP = 12
-PLOT_BOTTOM = 172  # the baseline; year labels sit under it
-NO_DATE_LANE_WIDTH = 52  # taken off the right of the dated area when any listing has no month
-NO_DATE_LANE_INSET = 18  # the lane's centre, measured in from PLOT_RIGHT
-NO_DATE_X = PLOT_RIGHT - NO_DATE_LANE_INSET
+SVG_HEIGHT = 292
+PLOT_TOP = 16  # the top gridline; its label sits above it
+PLOT_BOTTOM = 264  # the baseline; year labels sit under it
+DATED_LEFT = 8.0  # percent: left of it is room for the price labels
+DATED_RIGHT = 98.0  # percent: right edge of the dated area without a "no date" lane
+DATED_RIGHT_WITH_LANE = 82.0
+NO_DATE_X = 94.0  # percent: the lane's centre
 MAX_PRICE_TICKS = 5
 MAX_LABELLED_YEARS = 6  # more years than this: label every second one
 
@@ -31,12 +30,13 @@ NO_DATE_LABEL = "no date"
 
 @dataclass(frozen=True)
 class ChartPoint:  # one listing
-    x: float
-    y: float
+    x: float  # percent of the plot's width
+    y: float  # pixels from the top
+    section: int  # index into PriceChart.sections
     url: str  # the listing's page
     title: str
     price: str  # "S$6,500"
-    when: str  # "Jan 2031 · 49 mo", or "no date"
+    detail: str  # "V · Jan 2031 · 49 mo", "V · no date"; without the "V · " part when there is one section
 
 
 @dataclass(frozen=True)
@@ -46,18 +46,14 @@ class ChartTick:
 
 
 @dataclass(frozen=True)
-class ChartPanel:  # one section
+class ChartSection:  # one chip
     label: str
     count: int
-    points: list[ChartPoint]
 
 
 @dataclass(frozen=True)
-class PlotArea:  # the fixed frame every panel shares, for the template
-    width: int = VIEW_WIDTH
-    height: int = VIEW_HEIGHT
-    left: int = PLOT_LEFT
-    right: int = PLOT_RIGHT
+class PlotArea:  # the fixed frame, for the template
+    height: int = SVG_HEIGHT
     top: int = PLOT_TOP
     bottom: int = PLOT_BOTTOM
 
@@ -66,7 +62,8 @@ class PlotArea:  # the fixed frame every panel shares, for the template
 class PriceChart:
     heading: str  # "Price by expiry"
     plot: PlotArea
-    panels: list[ChartPanel]
+    sections: list[ChartSection]  # one per report section, or the single "all" section
+    points: list[ChartPoint]  # section by section, each in the report's order
     price_ticks: list[ChartTick]
     year_ticks: list[ChartTick]
     no_date_x: float | None  # the lane's centre; None when every listing has a month
@@ -79,10 +76,10 @@ class DatedListing:
 
 
 @dataclass(frozen=True)
-class ChartScale:  # the two axes every panel shares
-    first_index: int  # the month index at PLOT_LEFT, a January
+class ChartScale:  # the two axes of the plot
+    first_index: int  # the month index at DATED_LEFT, a January
     last_index: int  # the month index at dated_right, a January
-    dated_right: int  # the right edge of the dated area
+    dated_right: float  # percent: the right edge of the dated area
     price_step: int
     price_axis_top: int  # the price at PLOT_TOP
 
@@ -102,7 +99,8 @@ def price_chart(report: PriceRangeReport) -> PriceChart | None:
     return PriceChart(
         heading=f"Price by {field_heading(date_field)}",
         plot=PlotArea(),
-        panels=[chart_panel(label, panel, scale, report.computed_at) for label, panel in panels],
+        sections=[ChartSection(label, len(section_listings)) for label, section_listings in panels],
+        points=chart_points(panels, scale, report.computed_at),
         price_ticks=price_ticks(scale.price_axis_top, scale.price_step),
         year_ticks=year_ticks(scale),
         no_date_x=NO_DATE_X if has_no_date else None,
@@ -116,7 +114,7 @@ def date_field_name(spec: TrackerSpec) -> str | None:
 
 
 def panel_listings(report: PriceRangeReport, date_field: str) -> list[tuple[str, list[DatedListing]]]:
-    """Each panel's label and listings: one panel per section when the date field is second, else one "all" panel."""
+    """Each section's label and listings: one per report section when the date field is second, else one "all"."""
     if date_field == report.spec.group_by[0]:
         listings = [DatedListing(section.key, row) for section in report.sections for row in section.listings]
         return [(ALL_ROW_LABEL, listings)]
@@ -135,7 +133,7 @@ def chart_scale(month_keys: list[str], has_no_date: bool, highest_price: float) 
     return ChartScale(
         first_index=first_index,
         last_index=last_index,
-        dated_right=PLOT_RIGHT - NO_DATE_LANE_WIDTH if has_no_date else PLOT_RIGHT,
+        dated_right=DATED_RIGHT_WITH_LANE if has_no_date else DATED_RIGHT,
         price_step=step,
         price_axis_top=price_axis_top(highest_price, step),
     )
@@ -178,19 +176,30 @@ def price_tick_label(value: int) -> str:
     return f"{value:g}"
 
 
-def chart_panel(label: str, listings: list[DatedListing], scale: ChartScale, now: datetime) -> ChartPanel:
-    return ChartPanel(label=label, count=len(listings), points=[chart_point(item, scale, now) for item in listings])
+def chart_points(panels: list[tuple[str, list[DatedListing]]], scale: ChartScale, now: datetime) -> list[ChartPoint]:
+    """Every listing's dot, section by section; a dot's detail names its section only when there is more than one."""
+    named = len(panels) > 1
+    return [
+        chart_point(listing, section, label if named else None, scale, now)
+        for section, (label, listings) in enumerate(panels)
+        for listing in listings
+    ]
 
 
-def chart_point(listing: DatedListing, scale: ChartScale, now: datetime) -> ChartPoint:
+def chart_point(
+    listing: DatedListing, section: int, section_label: str | None, scale: ChartScale, now: datetime
+) -> ChartPoint:
     row = listing.row
     if MONTH_KEY.match(listing.month_key):
         x = month_x(month_index(listing.month_key), scale)
         when = f"{month_label(listing.month_key)} · {months_until(listing.month_key, now)} mo"
     else:
         x, when = NO_DATE_X, NO_DATE_LABEL
+    detail = when if section_label is None else f"{section_label} · {when}"
     y = price_y(listing_price(row), scale.price_axis_top)
-    return ChartPoint(x=x, y=y, url=row.listing_url, title=row.title, price=whole_dollars(row.price), when=when)
+    return ChartPoint(
+        x=x, y=y, section=section, url=row.listing_url, title=row.title, price=whole_dollars(row.price), detail=detail
+    )
 
 
 def month_index(month_key: str) -> int:
@@ -201,7 +210,7 @@ def month_index(month_key: str) -> int:
 
 def month_x(index: int, scale: ChartScale) -> float:
     share = (index - scale.first_index) / (scale.last_index - scale.first_index)
-    return round(PLOT_LEFT + share * (scale.dated_right - PLOT_LEFT), 1)
+    return round(DATED_LEFT + share * (scale.dated_right - DATED_LEFT), 2)
 
 
 def price_y(price: float, axis_top: int) -> float:

@@ -4,6 +4,9 @@ Written 2026-12-01 on `feature/price-tracker` (PR #8). Adds a chart to `/prices/
 price against the tracker's date field, one small panel per section. Every dot links to its listing. The tables stay
 below the chart as the table view. Nothing here reaches Carousell or a model.
 
+> **Revision A (section 6) replaces the layout of sections 2 to 4.** The first version drew one small panel per
+> section. Where the sections differ, section 6 wins.
+
 ## 1. What the owner asked for
 
 "A nice chart to visualise it instead" of the tables, and "the links to the posts because I may actually want to take
@@ -296,3 +299,161 @@ otherwise a small separate commit).
 
 A chart on the `/prices` list page; filters or zoom; a trend line; colours per section; any change to `track`, the
 spec format or the stored data; messaging a seller from this page.
+
+## 6. Revision A: one wide plot with section chips (2026-12-01, after the first browser check)
+
+**What the browser check showed.** On the live tracker one section holds 54 of 83 listings, most of them inside two
+years and S$2,000 of each other. In a 300px panel on shared axes those dots pile into a patch about 45px wide; the
+other five panels are mostly empty; a phone has to scroll six panels. The tooltip also hid the neighbouring dots.
+
+**What replaces it.** One plot the full width of the page with every listing in it, and a row of chips above it: "All"
+and one per section. Picking a chip keeps that section's dots in colour and turns the others grey, so a section is
+told apart by selection, never by hue (one colour plus grey). Every dot stays a link.
+
+### 6.1 Geometry
+
+x is a **percentage of the plot's width** (so the plot stretches from a phone to a desktop without scaling text or
+dots); y is in **pixels** of a fixed height. The SVG has no `viewBox`.
+
+```python
+SVG_HEIGHT = 292
+PLOT_TOP = 16        # the top gridline; its label sits above it
+PLOT_BOTTOM = 264    # the baseline; year labels sit under it
+DATED_LEFT = 8.0     # percent: left of it is room for the price labels
+DATED_RIGHT = 98.0   # percent: right edge of the dated area without a "no date" lane
+DATED_RIGHT_WITH_LANE = 82.0
+NO_DATE_X = 94.0     # percent: the lane's centre
+MAX_PRICE_TICKS = 5
+MAX_LABELLED_YEARS = 6
+```
+
+- `x = DATED_LEFT + (index - first_index) / (last_index - first_index) * (dated_right - DATED_LEFT)`, rounded to 2
+  decimal places. Time range, year ticks, price step, price ticks and their labels: unchanged from section 3.
+- `y = PLOT_BOTTOM - price / price_axis_top * (PLOT_BOTTOM - PLOT_TOP)`, rounded to 1 decimal place.
+- Remove `VIEW_WIDTH`, `VIEW_HEIGHT`, `PLOT_LEFT`, `PLOT_RIGHT`, `NO_DATE_LANE_WIDTH`, `NO_DATE_LANE_INSET`.
+
+### 6.2 Data models (replace `ChartPanel`, `PlotArea`, `PriceChart`; extend `ChartPoint`)
+
+```python
+@dataclass(frozen=True)
+class ChartPoint:  # one listing
+    x: float       # percent of the plot's width
+    y: float       # pixels from the top
+    section: int   # index into PriceChart.sections
+    url: str
+    title: str
+    price: str     # "S$6,500"
+    detail: str    # "V · Jan 2031 · 49 mo", "V · no date"; without the "V · " part when there is one section
+
+
+@dataclass(frozen=True)
+class ChartSection:  # one chip
+    label: str
+    count: int
+
+
+@dataclass(frozen=True)
+class PlotArea:  # the fixed frame, for the template
+    height: int = SVG_HEIGHT
+    top: int = PLOT_TOP
+    bottom: int = PLOT_BOTTOM
+
+
+@dataclass(frozen=True)
+class PriceChart:
+    heading: str                  # "Price by expiry"
+    plot: PlotArea
+    sections: list[ChartSection]  # one per report section, or the single "all" section
+    points: list[ChartPoint]      # section by section, each in the report's order
+    price_ticks: list[ChartTick]
+    year_ticks: list[ChartTick]
+    no_date_x: float | None
+```
+
+`ChartPoint.when` is renamed `detail` and gains the section label in front (`f"{label} · {when}"`) when the chart has
+more than one section. `panel_listings` keeps its job and return shape. `chart_panel` goes; `chart_point` takes the
+section's index and label.
+
+### 6.3 Steps
+
+**Step 6: geometry.** `src/carousearch/web/price_chart.py` and `tests/test_price_chart.py` as 6.1 and 6.2. Update the
+module docstring. Tests: adapt the existing ones (panels become `sections` plus `points` with a `section` index;
+x bounds are `DATED_LEFT`, `DATED_RIGHT`, `DATED_RIGHT_WITH_LANE`, `NO_DATE_X`), and add: `detail` carries the section
+label with two sections and not with one. Done when `.venv/bin/pytest tests/test_price_chart.py -q` passes.
+
+**Step 7: page.** Replace `partials/price_chart.html` with:
+
+```html
+<section class="price-chart" aria-label="{{ chart.heading }}">
+  <h3 class="price-chart-heading">{{ chart.heading }} <span class="muted">dot = listing</span></h3>
+  {%- if chart.sections|length > 1 %}
+  <div class="price-chart-chips" role="radiogroup" aria-label="Show">
+    <label class="price-chart-chip"><input type="radio" name="chart-section" value="" checked> All</label>
+    {%- for section in chart.sections %}
+    <label class="price-chart-chip"><input type="radio" name="chart-section" value="{{ loop.index0 }}"> {{ section.label }} <span class="muted">{{ section.count }}</span></label>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+  <div class="price-chart-frame">
+    <svg class="price-chart-plot" width="100%" height="{{ chart.plot.height }}" role="group" aria-label="{{ chart.heading }}">
+      {%- for tick in chart.price_ticks %}
+      <line class="price-chart-grid" x1="0" x2="100%" y1="{{ tick.position }}" y2="{{ tick.position }}"/>
+      <text class="price-chart-tick" x="0" y="{{ tick.position - 4 }}">{{ tick.label }}</text>
+      {%- endfor %}
+      {%- for tick in chart.year_ticks %}
+      <line class="price-chart-axis" x1="{{ tick.position }}%" x2="{{ tick.position }}%" y1="{{ chart.plot.bottom }}" y2="{{ chart.plot.bottom + 4 }}"/>
+      {%- if tick.label %}<text class="price-chart-tick" x="{{ tick.position }}%" y="{{ chart.plot.bottom + 18 }}" text-anchor="middle">{{ tick.label }}</text>{% endif %}
+      {%- endfor %}
+      <line class="price-chart-axis" x1="0" x2="100%" y1="{{ chart.plot.bottom }}" y2="{{ chart.plot.bottom }}"/>
+      {%- if chart.no_date_x is not none %}
+      <text class="price-chart-tick" x="{{ chart.no_date_x }}%" y="{{ chart.plot.bottom + 18 }}" text-anchor="middle">no date</text>
+      {%- endif %}
+      {%- for point in chart.points %}
+      <a class="price-chart-point" href="{{ point.url }}" target="_blank" rel="noopener noreferrer"
+         aria-label="{{ point.price }} · {{ point.detail }} · {{ point.title }}"
+         data-section="{{ point.section }}" data-price="{{ point.price }}" data-detail="{{ point.detail }}" data-title="{{ point.title }}">
+        <circle class="price-chart-hit" cx="{{ point.x }}%" cy="{{ point.y }}" r="12"/>
+        <circle class="price-chart-dot" cx="{{ point.x }}%" cy="{{ point.y }}" r="4.5"/>
+      </a>
+      {%- endfor %}
+    </svg>
+  </div>
+</section>
+```
+
+Notes on that markup: the SVG `<title>` is gone on purpose (the browser would show its own tooltip on top of ours);
+`aria-label` carries the same words. The 0 price tick has no label problem: its label sits just above the baseline.
+
+`app.css`, price chart block: drop `.price-chart-panels`, `.price-chart-panel` and their `figcaption`/`svg` rules. Add:
+
+- `.price-chart-frame { position: relative; padding: 10px 12px 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }`
+- `.price-chart-plot { display: block; overflow: visible; }`
+- `.price-chart-tick` gets `font-size: 11px`.
+- `.price-chart-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }`
+- `.price-chart-chip { padding: 4px 10px; font-size: 13px; border: 1px solid var(--border-strong); border-radius: 999px; cursor: pointer; }`,
+  `.price-chart-chip input { position: absolute; opacity: 0; pointer-events: none; }`,
+  `.price-chart-chip:has(input:checked) { background: var(--accent-soft); border-color: var(--accent-border); }`,
+  `.price-chart-chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }`
+- `.price-chart-point.is-muted .price-chart-dot { fill: var(--faint); fill-opacity: 0.4; }`
+
+`tests/test_web_prices.py`: adapt the chart tests: one `price-chart-chip` per section plus "All"; one
+`price-chart-point` per kept listing with its `href` and its `data-section`; no chips when the chart has one
+section (date field first in `group_by`); the escaping test now covers `data-title` and `aria-label`.
+Done when `.venv/bin/pytest tests/test_web_prices.py tests/test_price_chart.py -q` passes.
+
+**Step 8: script.** `app.js`, the price chart block:
+
+- The tooltip is created inside `.price-chart-frame` (was `.price-chart-panels`); its second line reads
+  `point.dataset.detail`.
+- While a dot is pinned, hover and focus on another dot do nothing (`pointerover`/`focusin` return early when
+  `pinnedPoint` is set); a tap on another dot re-pins as before.
+- Chips: on `change` of an input named `chart-section`, for every `.price-chart-point` of that chart toggle
+  `is-muted` (`value !== "" && point.dataset.section !== value`), then `append` the points that are not muted to
+  their parent again, in their current order, so they are drawn and hit on top of the grey ones. Also `hideChartTip()`.
+
+Done when `node --check src/carousearch/web/static/app.js` exits 0.
+
+**Step 9: docs and suite.** README, CLAUDE.md, NEXT_STEPS and ROADMAP lines from step 4: reword to one wide plot
+with section chips. Then `.venv/bin/pytest` once and `ruff check src tests`; put the new count where the old one is.
+
+One commit per step 6 to 9, same message rules. Do not rewrite or amend the earlier commits.
