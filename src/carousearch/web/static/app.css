@@ -570,9 +570,11 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 
 @media (max-width: 640px) {
   /* Phones: a bar row puts its label, count and range on one line and the bar under them, full width; the median
-     tick on the bar stands in for the median column. A post puts its link on a second line. */
-  .prices-bar-row { grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "label count range" "track track track"; gap: 4px 8px; padding: 9px 4px; }
-  .prices-bar-label { grid-area: label; }
+     tick on the bar stands in for the median column. A long label wraps; the range keeps one line. A post puts its
+     link on a second line. */
+  .prices-bar-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "label count range" "track track track"; gap: 4px 8px; padding: 9px 4px; }
+  .prices-bars-wide .prices-bar-row { grid-template-columns: minmax(0, 1fr) auto auto; }  /* overrides the index's 19rem column */
+  .prices-bar-label { grid-area: label; overflow-wrap: anywhere; }
   .prices-bar-count { grid-area: count; }
   .prices-bar-range { grid-area: range; text-align: right; }
   .prices-bar-track { grid-area: track; }
