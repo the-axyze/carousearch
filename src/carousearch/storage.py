@@ -10,14 +10,17 @@ per Carousell listing, overwritten in place, plus a log of content changes and o
 
 `price_resolution_cache` holds the price the screening resolver found for a listing and a search, so a listing
 is never resolved twice for the same search. `judgement_cache` holds the agent's judge-tool verdicts per listing,
-criterion and worker model, so the same question is never asked of the model twice.
+criterion and worker model, so the same question is never asked of the model twice. `listing_facts` holds the
+fields a price tracker read from each listing, per set of field specs and worker model (`market.facts.fields_key`).
 """
 
+import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from carousearch.filters.schema import Condition, Listing, ListingDetail, PostedOrBumpedKind, SearchRequest
 from carousearch.market.hashing import listing_content_hash
@@ -109,6 +112,13 @@ CREATE TABLE IF NOT EXISTS judgement_cache (
     judged_at  TEXT NOT NULL,
     PRIMARY KEY (kind, listing_id, criterion, model)
 );
+CREATE TABLE IF NOT EXISTS listing_facts (
+    listing_id   TEXT NOT NULL,
+    fields_key   TEXT NOT NULL,   -- market.facts.fields_key: the field specs and the worker model that read them
+    facts_json   TEXT NOT NULL,   -- {field name: value or null}
+    extracted_at TEXT NOT NULL,
+    PRIMARY KEY (listing_id, fields_key)
+);
 """
 
 # SQLite limits the number of `?` parameters in one statement; stay well under the oldest default (999).
@@ -154,6 +164,15 @@ class ListingRow:
     first_seen_at: datetime
     last_seen_at: datetime
     last_changed_at: datetime
+
+
+@dataclass(frozen=True)
+class ListingFacts:
+    """One row of `listing_facts`: the fields a price tracker read from one listing."""
+
+    listing_id: str
+    facts: dict[str, Any]  # {field name: value or None}
+    extracted_at: datetime
 
 
 @dataclass(frozen=True)
@@ -313,6 +332,47 @@ def load_judgement(connection: sqlite3.Connection, kind: str, listing_id: str, c
         (kind, listing_id, criterion, model),
     ).fetchone()
     return row[0] if row is not None else None
+
+
+# --- listing_facts ---------------------------------------------------------
+
+
+def save_listing_facts(
+    connection: sqlite3.Connection,
+    fields_key: str,
+    listing_id: str,
+    facts: dict[str, Any],
+    extracted_at: datetime,
+) -> None:
+    """Store (or replace) the facts read from one listing under one fields key."""
+    with connection:
+        connection.execute(
+            """
+            INSERT OR REPLACE INTO listing_facts (listing_id, fields_key, facts_json, extracted_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (listing_id, fields_key, json.dumps(facts, ensure_ascii=False), to_text(extracted_at)),
+        )
+
+
+def load_listing_facts(
+    connection: sqlite3.Connection, fields_key: str, listing_ids: Sequence[str]
+) -> dict[str, ListingFacts]:
+    """The stored facts for `listing_ids` under `fields_key`, by listing id. Ids with no facts are left out."""
+    facts_by_id: dict[str, ListingFacts] = {}
+    unique_ids = list(dict.fromkeys(listing_ids))
+    for start in range(0, len(unique_ids), _QUERY_CHUNK_SIZE):
+        chunk = unique_ids[start : start + _QUERY_CHUNK_SIZE]
+        placeholders = ", ".join("?" * len(chunk))
+        for row in connection.execute(
+            f"""
+            SELECT listing_id, facts_json, extracted_at FROM listing_facts
+            WHERE fields_key = ? AND listing_id IN ({placeholders})
+            """,
+            [fields_key, *chunk],
+        ):
+            facts_by_id[row[0]] = ListingFacts(row[0], json.loads(row[1]), from_text(row[2]))
+    return facts_by_id
 
 
 # --- listings --------------------------------------------------------------
@@ -570,6 +630,20 @@ def find_reusable_run(
     """The newest run `find_recent_runs` would return, or None."""
     runs = find_recent_runs(connection, request_hash, now, max_age)
     return runs[0] if runs else None
+
+
+def find_latest_finished_run(connection: sqlite3.Connection, request_hash: str) -> HarvestRun | None:
+    """The newest finished, non-error run of this request, whatever its age, or None."""
+    row = connection.execute(
+        f"""
+        SELECT {_HARVEST_RUN_COLUMNS} FROM harvest_runs
+        WHERE request_hash = ? AND finished_at IS NOT NULL AND stop_reason != 'error'
+        ORDER BY started_at DESC, id DESC
+        LIMIT 1
+        """,
+        (request_hash,),
+    ).fetchone()
+    return _harvest_run_from_tuple(row) if row is not None else None
 
 
 def load_run_listing_ids(connection: sqlite3.Connection, run_id: int) -> list[str]:

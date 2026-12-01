@@ -259,7 +259,7 @@ def test_a_failed_view_keeps_the_calls_made_before_the_failure() -> None:
 def test_the_waiting_view_asks_for_the_same_url_and_says_what_it_waits_for() -> None:
     search = waiting_view("/results?q=bike")
     detail = waiting_view("/listing/123", for_detail=True)
-    assert (search.url, search.text) == ("/results?q=bike", "An Ask run is in progress; your search will run when it finishes.")
+    assert (search.url, search.text) == ("/results?q=bike", "Carousell is in use by a run; your search will run when it finishes.")
     assert detail.url == "/listing/123" and "details will load" in detail.text
     assert (search.element_id, detail.element_id) == ("ask-waiting-results", None)
 

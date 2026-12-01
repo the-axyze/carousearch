@@ -36,10 +36,10 @@
     if (placeholder >= 0) prompt.setSelectionRange(placeholder, prompt.value.indexOf(">", placeholder) + 1);
   });
 
-  // Ask's refusals (no key, empty prompt, a run in progress, an unknown run) come with a 4xx status, which HTMX
-  // does not swap by default; in the Ask section, show them.
+  // Refusals (no key, empty prompt, a run or job in progress, an unknown run) come with a 4xx status, which HTMX
+  // does not swap by default; in the Ask section and the /prices forms, show them.
   document.addEventListener("htmx:beforeSwap", (event) => {
-    if (event.detail.elt.closest(".ask-mode") && [403, 404, 409, 422].includes(event.detail.xhr.status)) {
+    if (event.detail.elt.closest(".ask-mode, .prices-actions") && [403, 404, 409, 422].includes(event.detail.xhr.status)) {
       event.detail.shouldSwap = true;
       event.detail.isError = false;
       // A refused send keeps the drafts on the page and shows its reason above the Send button.

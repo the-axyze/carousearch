@@ -1,6 +1,6 @@
 # Carousearch: next steps
 
-Written 2026-10-26 against commit `26f68c9` on `main` (identical to `origin/main`); updated the same day for phase C, on branch `feature/phase-c-prompt-mode`, on 2026-10-27 for the tiered agent (section 4.6), on branch `feature/tiered-agent-tools`, again on 2026-10-27 for the generic planning layer (section 4.7), on branch `feature/generic-planning`, and on 2026-10-30 for outreach phase 1 (section 4.8), on branch `feature/outreach`. This is the live plan. [ROADMAP.md](ROADMAP.md) keeps the original milestones and the dated status history; [CLAUDE.md](../CLAUDE.md) has the working rules.
+Written 2026-10-26 against commit `26f68c9` on `main` (identical to `origin/main`); updated the same day for phase C, on branch `feature/phase-c-prompt-mode`, on 2026-10-27 for the tiered agent (section 4.6), on branch `feature/tiered-agent-tools`, again on 2026-10-27 for the generic planning layer (section 4.7), on branch `feature/generic-planning`, on 2026-10-30 for outreach phase 1 (section 4.8), on branch `feature/outreach`, and on 2026-12-01 for the price tracker (section 4.10), on branch `feature/price-tracker`. This is the live plan. [ROADMAP.md](ROADMAP.md) keeps the original milestones and the dated status history; [CLAUDE.md](../CLAUDE.md) has the working rules.
 
 Labels used below: **verified** means checked against the code, or run, while this file was written on 2026-10-26. **Unverified** means taken from the docs or the owner's account and not re-checked. **Estimate** means a number nobody has measured.
 
@@ -11,7 +11,8 @@ Phase letters: phases C and D below continue the MCP and agent track in ROADMAP.
 ## 1. Current state (2026-10-26)
 
 - Head: phase C (PR #4) and the tiered agent (PR #5) are merged into `main`. The generic planning layer (section 4.7) is on `feature/generic-planning` (PR #6, open). Outreach phase 1 (section 4.8) is on `feature/outreach`, branched from `feature/generic-planning` on 2026-10-30, with its PR based on that branch.
-- Tests: `.venv/bin/pytest` gives 1218 passed, 1 deselected (the live test), in about 17 s on the owner's machine (verified 2026-10-31 on `feature/outreach`; 1183 before the phone layout and password gate, 1061 before outreach). `ruff check src tests` is clean.
+- Price tracker (section 4.10) is on `feature/price-tracker`, branched from `feature/outreach` on 2026-12-01.
+- Tests: `.venv/bin/pytest` gives 1425 passed, 1 deselected (the live test) on `feature/price-tracker` (2026-12-01, after the market sweep pages; 1397 before them, after Add and Refresh; 1319 before those, 1323 with the dot chart the price bars replaced, 1300 before it, 1218 before the price tracker, verified 2026-10-31 on `feature/outreach` in about 17 s; 1183 before the phone layout and password gate, 1061 before outreach). `ruff check src tests` is clean.
 - No type checker runs (see H1).
 
 ### 1.1 Components
@@ -26,6 +27,7 @@ Phase letters: phases C and D below continue the MCP and agent track in ROADMAP.
 | Web app | `web/` | One page: keywords, price, condition, delivery, sort, category, "Hide multi-item posts" with a collapsed Hidden (n) list of the hidden posts and their reasons; card grid with resolved-price row and badges; Details panel with every tag's reason; Load more; 2-minute repeat memory. **Ask mode** (Filters \| Ask switch): runs the `ask` agent in the background, polls its progress every second, shows kept cards from Carousell's data with the agent's reason, Dropped (n), notes and the tool trace; one run at a time; filter searches wait while it runs | Filters mode: **used live by the owner** (`data/web.log`), running on 127.0.0.1:8765 (the running process predates phase C). Ask mode and the Hidden section: **built, scripted models only, not run in a browser** |
 | MCP server | `mcp_server.py`, `mcp_instructions.md` | Seven read-only tools (`category_fields` and `fields` on `search_listings` added 2026-10-27, `sample_descriptions` the same day; search cards carry `description_snippet`, details `attributes`) over stdio or streamable HTTP; no auth on HTTP | **Verified over stdio with a script** driving the SDK client, 2026-10-26 (3 Carousell requests). **Not registered in any host yet** (verified: `~/.claude.json` has no `carousearch` entry) |
 | In-app agent | `agent/`, `ask`, `eval` | Two phases: a planning phase (discovery tools on a 6-call budget, returns a `SearchPlan`) and an execution phase over the MCP tools plus five local tools (`run_python` sandbox over the run's `listings.db`, `extract_fields`, `judge_listings`, `judge_photos`, `photo_metrics`); planner and worker models; no item knowledge anywhere (tested); method templates; optional owner's `knowledge/` notes; capped hosted web search; prompt caching; per-run budgets (40 tool calls, 15 photos, 200 listings, 3 web searches) enforced by one gate; kept / dropped / not shortlisted / plan review / notes / traces / cost estimate; `--json`, `--plan-only`, `--plan-file`; `carousearch eval` over seven cross-category prompts | **Run live 2026-10-27** with `openai:gpt-5.4-mini` and `openai:gpt-5.4-nano` on the two motorcycle prompts, twice each (section 4.6) |
+| Price tracker | `market/tracker_spec.py`, `facts.py`, `tracker.py`, `price_ranges.py`, `price_range_render.py`, `web/price_routes.py`, `track` | Tracker specs in `data/trackers/`; `track` harvests, reads each new or changed listing once with `TRACKER_MODEL` into `listing_facts`, prints price ranges per group; `/prices` pages with Add and Refresh (`web/tracker_jobs.py`) | **Run live 2026-12-01** on one tracker of 121 listings (section 4.10) |
 | Canary | `canary.py` | One search plus one detail; exit code; one line in `data/canary.log` | One logged run (2026-10-24, OK). Not scheduled: `crontab -l` says no crontab (verified) |
 
 ### 1.2 What has and has not been verified live
@@ -178,6 +180,7 @@ Each process has its own Carousell session and rate limiter, and they all share 
 | `OUTREACH_MIN_GAP_SECONDS`, `OUTREACH_MAX_GAP_SECONDS` | outreach: the wait between two sends | 30, 60 |
 | `OUTREACH_DRAFT_MODEL` | outreach's drafter | blank: the worker model |
 | `OUTREACH_PROFILE_DIR` | outreach's browser profile | blank: `<data dir>/browser-profile` |
+| `TRACKER_MODEL` | the price tracker's reader (`track`; `/prices` keys the stored facts by it) | `openai:gpt-5.4-mini` |
 | `WEB_PASSWORD`, `WEB_USERNAME` | the web app's password gate (HTTP Basic auth on every request) | blank: no gate; username `owner` |
 | `WEB_PUBLIC_DEMO` | the web app: outreach sends forced to dry runs, a banner on every page (`web --public` sets it) | off |
 | `CAROUSEARCH_DATA_DIR` | everything | `~/carousearch/data` |
@@ -239,6 +242,8 @@ Effort is in solo-developer days, as in ROADMAP.md, and is a rough estimate.
 | M | Saved searches over MCP (optional) | 0.5 day | D | decide Q9 |
 | O1 | Outreach phase 1: draft, review and send offer messages from the owner's account | **Done** (2026-10-30, section 4.8; branch `feature/outreach`) | G | log in, verify selectors, first real send |
 | O2 | Outreach phase 2: read replies, classify them, report negotiability | 1 to 1.5 days | O1 with a few real sends | review the classes on real replies |
+| P1 | Price tracker: spec, `track`, `/prices` | **Built** (2026-12-01, section 4.10; branch `feature/price-tracker`); live run pending | nothing | run the first live refresh, check the facts |
+| P2 to P4 | Price tracker follow-ups: daily schedule, price history over time, reading photos | 0.5 to 1 day each | P1 live | P2: enable the schedule |
 
 Suggested order: review and merge G, then T1 (with `carousearch eval --live` as the yardstick), L's remaining browser check, H1, H8, D (saved prompts can now save the agreed plan), H3 and H10, then the rest as needed.
 
@@ -444,6 +449,23 @@ The data is ready: each sent `outreach_messages` row has its `chat_url` and empt
 - Open: how often to read (a manual `outreach replies` command first, no background job), and whether a counter-offer should draft a follow-up for approval.
 
 ---
+
+### 4.10 Price tracker (built 2026-12-01, branch `feature/price-tracker`)
+
+**Status.** Plan steps 1 to 11 of [PRICE_TRACKER_PLAN.md](PRICE_TRACKER_PLAN.md) are done: steps 1 to 10 built and committed one commit per step, step 11 run live on 2026-12-01 (see ROADMAP, "Price tracker status", for the measurements). Corrections after the live run: the tracker has its own model setting, `TRACKER_MODEL` (default `openai:gpt-5.4-mini`); a listing the model leaves out of its answer is read again next refresh instead of being saved with null facts; a spec file must be named after its spec; the example spec is the one tuned live (`different_model`, reworded hints). 1300 offline tests pass (1218 before), ruff is clean.
+
+**Price bars (2026-12-01).** Built to [PRICE_BARS_PLAN.md](PRICE_BARS_PLAN.md): `/prices/<name>` shows one section at a time, picked by chips that are plain links (`?section=<key>`; the largest section by default); one range bar per bar group (the year of a month key, any other key as it is) on a price scale per section, with a median tick from 3 prices and the range and median written beside it; then the section's posts. `web/price_bars.py` (pure scale and bar positions), the models in `web/price_view_models.py`, SVG bars with percent positions in `templates/price_tracker.html`, no script. The month tables left the page (`track` still prints them). A dot chart built earlier the same day was removed: the owner found it hard to read. 1319 offline tests pass (1323 with the dot chart).
+
+**Add and Refresh from the page (2026-12-01).** Built to [TRACKER_ADD_PLAN.md](TRACKER_ADD_PLAN.md): `/prices` has an Add form (the new tracker's name, an existing tracker to copy) and each tracker's page a Refresh button. Add harvests the copied tracker's first search with the name as query, has `TRACKER_MODEL` adapt the copied fields' hints and allowed values in one call (`market/tracker_drafting.py` pure checks and merge, `market/field_drafter.py`, `market/tracker_creation.py`), saves the spec and refreshes it; Refresh runs the refresh alone. A job runs in `web/tracker_jobs.py` (one at a time, a worker thread under the turn, its own SQLite connection), the page polls its stage and reloads when it is done, and searches and listing details say they are waiting meanwhile. Off in public demo mode and without the model's key. The reviewer answered every open question of the plan (its section 8); none is left open. The first live Add is the owner's. 1397 offline tests pass (1319 before).
+
+**Market sweep pages (2026-12-01).** Built to [MARKET_SWEEP_PLAN.md](MARKET_SWEEP_PLAN.md), so a whole sub-category can be swept instead of one keyword search per item: a spec whose searches have a category and no query already harvests the whole category (a trial on 2026-12-01 harvested 2,580 listings through three price bands; 150 were read, and a 60-value enum field grouped them well). Added on the page side only: `group_by` may name three fields, and then `/prices/<name>` is an index of the first field's groups (largest first, `unknown` last, one shared scale) and `?group=<key>` shows that group as today's page by the other two (`group_report` in `market/price_ranges.py`); a text field groups without regard to case or spacing; `/prices/<name>/excluded[?group=]` lists every read listing the keep rule set aside, with the keep field's value, linked from the counts line; the price scale's top is fenced at p75 + 3 × (p75 − p25) and bar positions are clamped, so one placeholder price no longer flattens the bars. `track` and the stored data are unchanged; `track` prints the first two levels of a three-field tracker. [examples/market_sweep.example.json](examples/market_sweep.example.json) is the sweep spec of the trial. 1425 offline tests pass (1397 before).
+
+**What exists.** `TrackerSpec` files in `data/trackers/`; the `listing_facts` table keyed by `fields_key` (the field specs plus `TRACKER_MODEL`); `refresh_tracker` (harvest, 12-hour detail cache or a listing page, batches of 12 listings to `TRACKER_MODEL`'s `extract_fields`, a left-out listing retried next refresh, at most `max_new_details` pages per refresh, stop after 3 failed pages, stop at once when blocked); `price_range_report` (unread, excluded, unpriced and kept counts that add up; sections and ranges, `unknown` last; no outlier removal); `carousearch track --spec <path or name> [--json] [--report-only]`; `/prices` and `/prices/<name>`, which open their own short-lived database connection so they never wait behind an Ask run or a tracker job, with Add and Refresh (`web/tracker_jobs.py`).
+
+**Follow-ups.**
+- P2: a daily schedule (a cron line or systemd timer for `track`, with the canary's stop-on-block behaviour).
+- P3: price history over time (keep each refresh's report, or per-listing price changes from `listing_changes`, and show the trend per group).
+- P4: reading photos (some sellers state a field only in a photo; a photo judge on the worker model, within a per-refresh budget).
 
 ## 5. Open questions for the owner
 

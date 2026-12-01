@@ -1,10 +1,11 @@
-"""Default file locations, the Telegram bot settings, the screening settings and the outreach settings.
+"""Default file locations, the Telegram bot settings, the screening settings, the outreach settings and the price
+tracker's model.
 
 Set CAROUSEARCH_DATA_DIR to move all runtime data elsewhere. The bot reads TELEGRAM_BOT_TOKEN and
 TELEGRAM_OWNER_ID, and screening's price lookup reads the worker model (AGENT_WORKER_MODEL, see language_models.py)
 and its provider's API key, from the environment or from a `.env` file at the project root (environment wins).
-Outreach reads the OUTREACH_* variables (docs/OUTREACH.md). The web app's password gate and public-demo mode read
-WEB_PASSWORD, WEB_USERNAME and WEB_PUBLIC_DEMO.
+Outreach reads the OUTREACH_* variables (docs/OUTREACH.md), and the price tracker TRACKER_MODEL. The web app's
+password gate and public-demo mode read WEB_PASSWORD, WEB_USERNAME and WEB_PUBLIC_DEMO.
 """
 
 import os
@@ -142,6 +143,31 @@ def load_outreach_settings(
         draft_model=parse_model_name(values.get(OUTREACH_DRAFT_MODEL_VARIABLE, ""), choose_models(values).worker),
         profile_dir=resolve_project_path(profile_text) if profile_text else None,
         headed=bool(values.get("DISPLAY") or values.get("WAYLAND_DISPLAY")),
+        keys=load_provider_keys(values),
+    )
+
+
+TRACKER_MODEL_VARIABLE = "TRACKER_MODEL"
+# Measured 2026-12-01 on 121 listings: it missed no stated month, where the worker default missed 7 of 97.
+DEFAULT_TRACKER_MODEL = "openai:gpt-5.4-mini"
+
+
+@dataclass(frozen=True)
+class TrackerSettings:
+    model: str = DEFAULT_TRACKER_MODEL  # TRACKER_MODEL: reads a tracker's fields from each listing
+    keys: ProviderKeys = field(default_factory=ProviderKeys)
+
+    def missing_key_variable(self) -> str | None:
+        return self.keys.missing_variable(self.model)
+
+
+def load_tracker_settings(
+    environment: Mapping[str, str] | None = None, env_file: Path = DEFAULT_ENV_FILE
+) -> TrackerSettings:
+    """Read the price tracker's settings; a model name without a provider raises ValueError."""
+    values = read_setting_values(environment, env_file)
+    return TrackerSettings(
+        model=parse_model_name(values.get(TRACKER_MODEL_VARIABLE, ""), DEFAULT_TRACKER_MODEL),
         keys=load_provider_keys(values),
     )
 

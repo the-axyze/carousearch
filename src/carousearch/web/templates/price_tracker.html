@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page">
+  <header class="site-header"><h1 class="brand"><a href="/">Carousearch</a></h1>
+    <nav class="site-links"><a href="/prices">Prices</a></nav></header>
+  {%- if error %}
+  {% include "partials/error.html" %}
+  {%- else %}
+  {%- if back_url %}<p class="prices-back"><a href="{{ back_url }}">‹ {{ title }}</a></p>{%- endif %}
+  <h2 class="prices-heading">{{ heading }}</h2>
+  {%- if view %}
+  <p class="muted prices-counts">
+    {%- for part in view.counts %}{% if not loop.first %} · {% endif %}{% if part.url %}<a href="{{ part.url }}">{{ part.text }}</a>{% else %}{{ part.text }}{% endif %}{% endfor -%}
+  </p>
+  {%- endif %}
+  {%- if job %}
+  {% include "partials/tracker_job.html" %}
+  {%- endif %}
+  {%- if view and actions.enabled and not (job and job.running) %}
+  <form class="prices-actions" hx-post="{{ refresh_url }}" hx-target="#prices-actions-message" hx-swap="innerHTML"
+        hx-disabled-elt="find button">
+    <button class="secondary-button" type="submit">Refresh</button>
+    <div id="prices-actions-message" class="prices-actions-message"></div>
+  </form>
+  {%- elif view and actions.note %}
+  <p class="muted prices-note">{{ actions.note }}</p>
+  {%- endif %}
+  {%- if view %}
+  {%- if view.chips %}
+  <nav class="prices-chips" aria-label="Group">
+    {%- for chip in view.chips %}
+    <a class="prices-chip{% if chip.selected %} is-selected{% endif %}" href="{{ chip.url }}"{% if chip.selected %} aria-current="true"{% endif %}>{{ chip.label }} <span class="muted">{{ chip.count }}</span></a>
+    {%- endfor %}
+  </nav>
+  {%- endif %}
+  {%- if view.section %}
+  {%- set section = view.section %}
+  <section class="prices-section">
+    {%- if section.label %}
+    <h3 class="prices-section-heading">{{ section.label }} <span class="muted">{{ section.summary }}</span></h3>
+    {%- endif %}
+    <div class="prices-bars{% if not section.label %} prices-bars-wide{% endif %}">
+      <div class="prices-bar-row prices-bar-head">
+        <span class="prices-bar-label">{{ section.column }}</span><span class="prices-bar-count">n</span>
+        <svg class="prices-bar-track" width="100%" height="16" aria-hidden="true">
+          {%- for tick in section.ticks %}
+          <text class="prices-bar-tick" x="{{ tick.percent }}%" y="12" text-anchor="{{ tick.anchor }}">{{ tick.label }}</text>
+          {%- endfor %}
+        </svg>
+        <span class="prices-bar-range">Low to high</span><span class="prices-bar-median">Median</span>
+      </div>
+      {%- for row in section.bars %}
+      <div class="prices-bar-row">
+        <a class="prices-bar-label" href="{{ row.href }}">{{ row.label }}</a><span class="prices-bar-count">{{ row.count }}</span>
+        <svg class="prices-bar-track" width="100%" height="16" role="img" aria-label="{{ row.range }}">
+          <line class="prices-bar-rail" x1="0" x2="100%" y1="8" y2="8"/>
+          <line class="prices-bar" x1="{{ row.bar.left }}%" x2="{{ row.bar.right }}%" y1="8" y2="8"/>
+          {%- if row.bar.median is not none %}
+          <line class="prices-bar-middle" x1="{{ row.bar.median }}%" x2="{{ row.bar.median }}%" y1="0" y2="16"/>
+          {%- endif %}
+        </svg>
+        <span class="prices-bar-range">{{ row.range }}</span><span class="prices-bar-median">{{ row.median }}</span>
+      </div>
+      {%- endfor %}
+    </div>
+    {%- if section.posts %}
+    <h3 class="prices-section-heading">Posts <span class="muted">{{ section.posts|length }}</span></h3>
+    <ul class="prices-posts">
+      {%- for post in section.posts %}
+      <li class="prices-post"{% if post.anchor %} id="{{ post.anchor }}"{% endif %}>
+        <span class="prices-post-when">{{ post.when }}{% if post.months %} <span class="muted prices-months">{{ post.months }}</span>{% endif %}</span>
+        <span class="prices-money">{{ post.price }}</span>
+        <a href="{{ post.url }}" target="_blank" rel="noopener noreferrer">{{ post.title }}</a>
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+  </section>
+  {%- endif %}
+  {%- endif %}
+  {%- endif %}
+</div>
+{% endblock %}

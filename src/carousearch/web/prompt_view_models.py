@@ -532,8 +532,8 @@ class WaitingView:
     element_id: str | None  # the results region's waiting partial has an id; a detail panel's has none
 
 
-SEARCH_WAITING_TEXT = "An Ask run is in progress; your search will run when it finishes."
-DETAIL_WAITING_TEXT = "An Ask run is in progress; these details will load when it finishes."
+SEARCH_WAITING_TEXT = "Carousell is in use by a run; your search will run when it finishes."
+DETAIL_WAITING_TEXT = "Carousell is in use by a run; these details will load when it finishes."
 
 
 def waiting_view(url: str, for_detail: bool = False) -> WaitingView:

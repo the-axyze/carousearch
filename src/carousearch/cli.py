@@ -1,5 +1,5 @@
-"""The `carousearch` command line: search, listing, harvest, analyze, canary, capture-fixtures, bot, whoami, web,
-mcp, ask, eval, account (login, status) and outreach (draft, send, list)."""
+"""The `carousearch` command line: search, listing, harvest, analyze, track, canary, capture-fixtures, bot, whoami,
+web, mcp, ask, eval, account (login, status) and outreach (draft, send, list)."""
 
 import argparse
 import asyncio
@@ -50,14 +50,17 @@ from carousearch.config import (
     DEFAULT_MCP_HTTP_PORT,
     TELEGRAM_BOT_TOKEN_VARIABLE,
     TELEGRAM_OWNER_ID_VARIABLE,
+    TRACKER_MODEL_VARIABLE,
     WEB_PASSWORD_VARIABLE,
     OutreachSettings,
     TelegramSettings,
+    TrackerSettings,
     WebAccessSettings,
     default_data_dir,
     load_outreach_settings,
     load_screening_settings,
     load_telegram_settings,
+    load_tracker_settings,
     load_web_access_settings,
 )
 from carousearch.filters.schema import MAX_PAGE_SIZE, Condition, DealMethod, SearchRequest, SearchResult, SortOrder
@@ -70,9 +73,18 @@ from carousearch.language_models import (
     parse_model_name,
 )
 from carousearch.market.analysis import AnalysisSpec, analyse
+from carousearch.market.facts import fields_key
 from carousearch.market.harvest import DEFAULT_REUSE_WINDOW, HarvestOutcome, harvest
 from carousearch.market.limits import HarvestLimits
+from carousearch.market.price_range_render import (
+    describe_tracker_refresh,
+    render_price_ranges_json,
+    render_price_ranges_text,
+)
+from carousearch.market.price_ranges import price_range_report
 from carousearch.market.render import render_analysis_json, render_analysis_text
+from carousearch.market.tracker import FactExtractor, load_tracked_listings, refresh_tracker
+from carousearch.market.tracker_spec import TRACKERS_DIR_NAME, TrackerSpec, load_tracker_spec
 from carousearch.outreach.browser import BrowserError
 from carousearch.outreach.models import MessageStatus, OfferRule
 from carousearch.outreach.sender import ProgressEvent
@@ -177,6 +189,14 @@ def main(
             spec = read_analysis_spec(arguments.spec)
             with client_factory(rate_limiter) as client:
                 return run_analyze_command(client, spec, arguments.json, _reuse_window(arguments), data_dir, sys.stdout)
+        if arguments.command == "track":
+            tracker_spec = read_tracker_spec(arguments.spec, data_dir)
+            settings = load_tracker_settings()
+            if arguments.report_only:
+                return run_track_report_command(tracker_spec, settings.model, arguments.json, data_dir, sys.stdout)
+            return run_track_command(
+                tracker_spec, settings, data_dir, client_factory, rate_limiter, arguments.json, sys.stdout, sys.stderr
+            )
         if arguments.command == "canary":
             log_path = arguments.log_file or data_dir / CANARY_LOG_FILE_NAME
             with client_factory(rate_limiter) as client:
@@ -194,7 +214,7 @@ def main(
                 access = public_web_access(access, arguments.host)
             settings = WebSettings(
                 data_dir=data_dir, screening=load_screening_settings(), agent=load_agent_settings(),
-                outreach=load_outreach_settings(), access=access,
+                outreach=load_outreach_settings(), access=access, tracker=load_tracker_settings(),
             )
             return run_web_command(settings, client_factory, rate_limiter, arguments.host, arguments.port)
         if arguments.command == "mcp":
@@ -264,6 +284,13 @@ def build_argument_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--spec", required=True, help="path to an AnalysisSpec JSON file, or - for stdin")
     analyze.add_argument("--json", action="store_true", help="print the full result as JSON")
     analyze.add_argument("--no-reuse", action="store_true", help="scrape even if the same searches ran recently")
+
+    track = commands.add_parser("track", help="refresh a price tracker and print its price ranges")
+    track.add_argument("--spec", required=True,
+                       help="path to a TrackerSpec JSON file, or a tracker name for <data-dir>/trackers/<name>.json")
+    track.add_argument("--json", action="store_true", help="print the report as JSON")
+    track.add_argument("--report-only", action="store_true",
+                       help="print the report from stored data: no Carousell request, no model call")
 
     canary = commands.add_parser("canary", help="health check for cron: exit 0 if Carousell access works")
     canary.add_argument("--min-listings", type=int, default=DEFAULT_MINIMUM_LISTINGS)
@@ -611,6 +638,85 @@ def describe_harvest_outcome(outcome: HarvestOutcome) -> str:
     if outcome.summary is not None:
         line += f" ({len(outcome.summary.new_ids)} new, {len(outcome.summary.changed_ids)} changed)"
     return line
+
+
+def read_tracker_spec(spec_argument: str, data_dir: Path) -> TrackerSpec:
+    """A TrackerSpec from a JSON file path, or from <data dir>/trackers/<name>.json for a bare name (no .json), whose
+    spec must then have that name, as /prices/<name> finds it. A mismatch raises ValueError (exit 2)."""
+    if spec_argument.endswith(".json"):
+        return load_tracker_spec(Path(spec_argument))
+    spec = load_tracker_spec(data_dir / TRACKERS_DIR_NAME / f"{spec_argument}.json")
+    if spec.name != spec_argument:
+        raise ValueError(
+            f"the tracker spec {spec_argument}.json is named {spec.name!r}; its file must be named {spec.name}.json"
+        )
+    return spec
+
+
+def run_track_command(
+    spec: TrackerSpec,
+    settings: TrackerSettings,
+    data_dir: Path,
+    client_factory: ClientFactory,
+    rate_limiter: RateLimiter,
+    as_json: bool,
+    output: TextIO,
+    errors: TextIO,
+    extractor: FactExtractor | None = None,
+) -> int:
+    """Refresh the tracker (harvest, read new or changed listings with the tracker's model), then print the refresh
+    line, the report and the model's cost (or the report JSON). `extractor` replaces the model (tests); without it,
+    the model's provider key must be set."""
+    missing_key = settings.missing_key_variable()
+    if extractor is None and missing_key:
+        print(describe_missing_tracker_key(settings.model, missing_key), file=errors)
+        return EXIT_USAGE_ERROR
+    # Imported here so the other commands do not pay for Pydantic AI.
+    import pydantic_ai
+    from pydantic_ai.exceptions import UserError
+
+    from carousearch.agent.cost import UsageLedger, format_cost_line
+    from carousearch.agent.worker import WorkerJudge
+    from carousearch.language_models import build_model
+
+    pydantic_ai.BANNER_ENABLED = False  # this command owns its output
+    ledger = UsageLedger()
+    try:
+        worker = extractor or WorkerJudge(build_model(settings.model, settings.keys), settings.model, ledger)
+        with (
+            client_factory(rate_limiter) as client,
+            closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection,
+        ):
+            refresh = asyncio.run(refresh_tracker(client, connection, spec, worker, _now))
+            tracked = load_tracked_listings(connection, spec, fields_key(spec.fields, worker.model_name))
+    except UserError as error:  # e.g. a provider Pydantic AI does not know
+        print(f"error: {error}", file=errors)
+        return EXIT_USAGE_ERROR
+    report = price_range_report(spec, tracked, _now())
+    if as_json:
+        print(render_price_ranges_json(report), file=output)
+        return EXIT_OK
+    print(describe_tracker_refresh(refresh), file=output)
+    print(render_price_ranges_text(report), file=output)
+    print(format_cost_line(ledger.report()), file=output)
+    return EXIT_OK
+
+
+def run_track_report_command(spec: TrackerSpec, model_name: str, as_json: bool, data_dir: Path, output: TextIO) -> int:
+    """Print the tracker's report from stored data only: no Carousell request, no model call, no key needed.
+    `model_name` is the tracker's model, which the stored facts are keyed by."""
+    with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
+        tracked = load_tracked_listings(connection, spec, fields_key(spec.fields, model_name))
+    report = price_range_report(spec, tracked, _now())
+    print(render_price_ranges_json(report) if as_json else render_price_ranges_text(report), file=output)
+    return EXIT_OK
+
+
+def describe_missing_tracker_key(model: str, variable: str) -> str:
+    return (
+        f"error: {variable} not set; the model {model} needs it. Add it to {DEFAULT_ENV_FILE} or the environment, "
+        f"or choose another model with {TRACKER_MODEL_VARIABLE}."
+    )
 
 
 def _now() -> datetime:

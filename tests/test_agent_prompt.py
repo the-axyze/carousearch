@@ -27,11 +27,13 @@ from carousearch.agent.prompt import (
 )
 from carousearch.agent.settings import AgentBudget
 from carousearch.agent.templates import METHOD_TEMPLATES
+from carousearch.market.tracker_drafting import FIELD_DRAFT_INSTRUCTIONS, build_field_draft_prompt
 from carousearch.mcp_server import build_server, load_usage_notes
 from carousearch.outreach.prompt import DRAFTER_INSTRUCTIONS
 
 from fake_mcp_services import FakeCarousellSource, fake_services
 from plan_examples import EXAMPLE_PLAN
+from tracker_examples import TEMPLATE
 
 DOMAIN_WORDS = (
     "motorcycle", "motorbike", "bike", "bicycle", "scooter", "car", "vehicle", "coe", "licence", "license", "mileage",
@@ -65,6 +67,8 @@ MODEL_FACING_TEXTS = {
     "usage notes": load_usage_notes(),
     "templates": "\n".join(f"{t.description} {t.method} {t.example_request}" for t in METHOD_TEMPLATES),
     "outreach drafter instructions": DRAFTER_INSTRUCTIONS,
+    "tracker field draft instructions": FIELD_DRAFT_INSTRUCTIONS,
+    "tracker field draft prompt": build_field_draft_prompt(TEMPLATE, "Other item 2", ["Listing 1"]),
 }
 
 

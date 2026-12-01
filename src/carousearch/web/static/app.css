@@ -13,6 +13,7 @@
   --accent-text: #ffffff;
   --accent-soft: rgba(37, 99, 235, 0.09);
   --accent-border: rgba(37, 99, 235, 0.42);
+  --chart-mark: #2563eb;
   --amber: #f59e0b;
   --amber-bg: #fde68a;
   --amber-text: #713f12;
@@ -41,6 +42,7 @@
     --accent-text: #0b1220;
     --accent-soft: rgba(110, 168, 254, 0.13);
     --accent-border: rgba(110, 168, 254, 0.5);
+    --chart-mark: #338ced;
     --amber: #fbbf24;
     --amber-bg: #fcd34d;
     --amber-text: #422006;
@@ -457,6 +459,45 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 .outreach-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .outreach-check-text { display: none; }  /* the column heading says it on wide screens; phones show it (below) */
 
+/* --- prices --- */
+
+/* The /prices pages: the tracker list, and a tracker's page of section chips, one range bar per group on the
+   section's price scale (SVG with percent positions), and the section's posts. */
+.site-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.site-links { font-size: 13.5px; }
+.prices-back { margin: 0 0 6px; font-size: 13.5px; }
+.prices-heading { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+.prices-counts { margin-bottom: 20px; font-size: 13.5px; }
+.prices-list { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.prices-list th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.prices-list td { padding: 8px; border-bottom: 1px solid var(--border); }
+.prices-number, .prices-when { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.prices-section { margin-top: 24px; }
+.prices-section-heading { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.prices-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
+.prices-chip { padding: 4px 10px; font-size: 13px; color: inherit; text-decoration: none; border: 1px solid var(--border-strong); border-radius: 999px; }
+.prices-chip.is-selected { background: var(--accent-soft); border-color: var(--accent-border); }
+.prices-bars { font-size: 13.5px; font-variant-numeric: tabular-nums; margin-bottom: 28px; }
+.prices-bar-row { display: grid; grid-template-columns: 5.5rem 2.5rem minmax(0, 1fr) 12rem 5.5rem; gap: 10px; align-items: center; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+.prices-bars-wide .prices-bar-row { grid-template-columns: 19rem 2.5rem minmax(0, 1fr) 12rem 5.5rem; }  /* the index: long group labels */
+.prices-bar-head { color: var(--muted); font-weight: 600; }
+.prices-bar-track { display: block; overflow: visible; }
+.prices-bar-tick { fill: var(--muted); font-size: 11px; font-weight: 400; }
+.prices-bar-rail { stroke: var(--border); stroke-width: 1; }
+.prices-bar { stroke: var(--chart-mark); stroke-width: 10; stroke-linecap: round; }  /* round caps: one price shows as a dot */
+.prices-bar-middle { stroke: var(--text); stroke-width: 2; }
+.prices-bar-range, .prices-bar-median { white-space: nowrap; }
+.prices-posts { margin: 0; padding: 0; list-style: none; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.prices-post { display: grid; grid-template-columns: 9.5rem 5.5rem minmax(0, 1fr); gap: 10px; padding: 7px 8px; border-bottom: 1px solid var(--border); scroll-margin-top: 12px; }
+.prices-post:target { background: var(--accent-soft); }
+.prices-money, .prices-months { white-space: nowrap; }
+.prices-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 20px; }
+.prices-title-input { flex: 1 1 14rem; max-width: 24rem; }  /* overrides .search-input's flex: 1 */
+.prices-actions-message { flex-basis: 100%; }
+.prices-actions-message:empty { display: none; }
+.prices-note { margin: 0 0 20px; font-size: 13.5px; }
+.tracker-job { margin: 0 0 20px; }
+
 /* --- narrow screens --- */
 
 @media (max-width: 760px) {
@@ -525,6 +566,24 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
   .outreach-table td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); }
   .outreach-check-text { display: inline; }
   .outreach-body { min-width: 0; }
+}
+
+@media (max-width: 640px) {
+  /* Phones: a bar row puts its label, count and range on one line and the bar under them, full width; the median
+     tick on the bar stands in for the median column. A long label wraps; the range keeps one line. A post puts its
+     link on a second line. */
+  .prices-bar-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "label count range" "track track track"; gap: 4px 8px; padding: 9px 4px; }
+  .prices-bars-wide .prices-bar-row { grid-template-columns: minmax(0, 1fr) auto auto; }  /* overrides the index's 19rem column */
+  .prices-bar-label { grid-area: label; overflow-wrap: anywhere; }
+  .prices-bar-count { grid-area: count; }
+  .prices-bar-range { grid-area: range; text-align: right; }
+  .prices-bar-track { grid-area: track; }
+  .prices-bar-median { display: none; }
+  .prices-bar-head > span { display: none; }  /* the head row shows only the scale */
+  .prices-post { grid-template-columns: minmax(0, 1fr) auto; padding: 9px 4px; }
+  .prices-post a { grid-column: 1 / -1; }
+  .site-links a { display: inline-flex; align-items: center; min-height: 44px; }
+  .prices-months { display: block; }  /* the months left sit whole on their own line under the month */
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,0 +1,151 @@
+{
+  "name": "class-2b",
+  "title": "Class 2B, used",
+  "searches": [
+    {
+      "category": "1595",
+      "conditions": [
+        "like_new",
+        "lightly_used",
+        "well_used",
+        "heavily_used"
+      ],
+      "sort": "recent",
+      "price_max": 4999
+    },
+    {
+      "category": "1595",
+      "conditions": [
+        "like_new",
+        "lightly_used",
+        "well_used",
+        "heavily_used"
+      ],
+      "sort": "recent",
+      "price_min": 5000,
+      "price_max": 9999
+    },
+    {
+      "category": "1595",
+      "conditions": [
+        "like_new",
+        "lightly_used",
+        "well_used",
+        "heavily_used"
+      ],
+      "sort": "recent",
+      "price_min": 10000
+    }
+  ],
+  "limits": {
+    "max_pages": 50
+  },
+  "fields": [
+    {
+      "name": "listing_kind",
+      "type": "enum",
+      "enum_values": [
+        "one_bike_full_price",
+        "deposit_or_placeholder_price",
+        "several_bikes",
+        "not_a_bike_for_sale"
+      ],
+      "hint": "one_bike_full_price: one motorcycle at its real full price, even if instalments are also offered. deposit_or_placeholder_price: the price is a deposit, instalment or placeholder (0, 1, 123, 888). several_bikes: more than one. not_a_bike_for_sale: wanted, swap, rental, loan, parts, service, sold."
+    },
+    {
+      "name": "model",
+      "type": "enum",
+      "enum_values": [
+        "Yamaha R15 (YZF-R15, R155)",
+        "Yamaha MT-15",
+        "Yamaha XSR155",
+        "Yamaha Aerox 155",
+        "Yamaha NMAX 155",
+        "Yamaha Sniper 150 (T150, Y15, Y15ZR, MX King)",
+        "Yamaha Sniper 155 (T155, Y16, Y16ZR, Exciter 155)",
+        "Yamaha Spark 135 (T135, X1R, 135LC, Jupiter MX)",
+        "Yamaha RXZ",
+        "Yamaha RXK",
+        "Yamaha FZ (FZ16, FZ-S, FZN150)",
+        "Yamaha TFX150 (Xabre)",
+        "Yamaha YBR125",
+        "Yamaha YS125",
+        "Yamaha WR155R",
+        "Yamaha Y125ZR",
+        "Yamaha Jupiter (115, Z)",
+        "Honda ADV 150",
+        "Honda ADV 160",
+        "Honda PCX",
+        "Honda Vario",
+        "Honda CB150R",
+        "Honda CBR150R",
+        "Honda CB150X",
+        "Honda CB200X",
+        "Honda CB190R",
+        "Honda CB190X",
+        "Honda CBF190 (WH, F, TR)",
+        "Honda CBF150",
+        "Honda RS150R (FS150, Winner 150, Supra GTR 150)",
+        "Honda Winner X",
+        "Honda NS150XC",
+        "Honda MSX125 Grom",
+        "Honda Monkey 125",
+        "Honda CT125",
+        "Honda Super Cub",
+        "Honda Wave 125",
+        "Honda Future 125",
+        "Honda Phantom TA200",
+        "Vespa Sprint 150",
+        "Vespa Primavera 150",
+        "Vespa LX150",
+        "Vespa PX150",
+        "Vespa GTS / GT (under 200cc)",
+        "KTM Duke 200",
+        "KTM RC200",
+        "Kawasaki KRR 150",
+        "Kawasaki W175",
+        "Suzuki Burgman 200",
+        "Suzuki GSX-R150 / GSX-S150",
+        "Aprilia RS125",
+        "Aprilia SR GT 200",
+        "Bajaj Pulsar (NS200, RS200)",
+        "SYM Joyride 200",
+        "Kymco 200 (Downtown, Like, X-Town)",
+        "Lambretta V200",
+        "Mutt 125",
+        "Yamaha Tricity",
+        "Adiva AD1 200",
+        "Yamaha R125",
+        "Yamaha Cygnus",
+        "KTM Duke 125",
+        "Gilera / Piaggio Runner ST200",
+        "Suzuki VanVan 200",
+        "CFMoto Papio",
+        "other"
+      ],
+      "hint": "The make and model of the one motorcycle offered, from the list; names in brackets are other names for the same bike. other when it is not in the list. Null when the post does not offer one motorcycle."
+    },
+    {
+      "name": "variant",
+      "type": "str",
+      "hint": "The version of that model the seller states, written short in capitals with no spaces, such as V1, V2, V3, V4, M, ABS, TURBO. Null when no version is stated. Never the year, colour or engine size."
+    },
+    {
+      "name": "coe_expiry",
+      "type": "date",
+      "hint": "The month and year the COE expires or is valid until, for the one bike offered, also when no day is given (COE till JAN 2030 is 2030-01-01). Null when only a year is stated or no COE date is stated. Never work it out from a registration date."
+    }
+  ],
+  "keep": {
+    "field": "listing_kind",
+    "values": [
+      "one_bike_full_price"
+    ]
+  },
+  "group_by": [
+    "model",
+    "variant",
+    "coe_expiry"
+  ],
+  "max_new_details": 300
+}

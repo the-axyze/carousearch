@@ -24,12 +24,16 @@ src/carousearch/
   carousell/categories.py, category_tree.json  Carousell's category tree, from a snapshot taken 2026-10-27
   photos.py              downsize a listing photo to a maximum width (Pillow, pure)
   storage.py             SQLite: seen_listings, listing_detail_cache, saved_searches, listings (upsert by content hash),
-                         listing_changes, harvest_runs
+                         listing_changes, harvest_runs, listing_facts (a price tracker's fields per listing)
   market/hashing.py      content hash of a listing, hash of a search request (pure)
   market/limits.py       HarvestLimits (pages, age cutoff, page size)
   market/harvest.py      walks a search's pages into `listings` and records the run; reuses a recent identical run
   market/analysis.py     AnalysisSpec and the price statistics (pure)
   market/render.py       analysis result as text / JSON (pure)
+  market/tracker_spec.py TrackerSpec: a price tracker's searches, fields, keep rule and grouping; files in data/trackers/
+  market/facts.py        the key a tracker's facts are stored under, which listings need reading, the listing block (pure)
+  market/tracker.py      refresh_tracker (harvest, listing pages, TRACKER_MODEL, listing_facts), load_tracked_listings
+  market/price_ranges.py, price_range_render.py  price ranges per group, as text / JSON (pure)
   screening/models.py    Tag, ResolvedPrice, ScreenedListing (the contract for --json and the web front end)
   screening/rules.py     title, description and price rules, and dollar-amount extraction (pure)
   screening/price_resolver.py  PriceResolver: the worker model through Pydantic AI, or Noop; prompt and checks are pure
@@ -94,6 +98,7 @@ src/carousearch/
   outreach/sender.py     one batch: policy, one session check, sends spaced by the gap, stop at the first failure
   outreach/service.py    wiring: draft for a run, preview, approve and send, the login wait
   web/outreach_routes.py, outreach_runs.py, outreach_view_models.py  the Message sellers panel, batches, /outreach
+  web/price_routes.py, price_view_models.py  the read-only /prices pages (their own short-lived database connection)
   canary.py              the health check behind `carousearch canary`
   fixture_capture.py     the dev command behind `carousearch capture-fixtures`
   text_render.py, cli.py terminal output and the `carousearch` command
@@ -493,6 +498,61 @@ The budgets are enforced, not advised. A call over a budget is refused before it
 `--live` runs each prompt once through `run_prompt` and prints, per prompt, the item class, the attributes by source, the benchmark, whether the planner sampled listings, the checks passed, the plan review statuses, the tool counts of both phases and the cost; then a table and the total cost. It writes everything to `data/evals/<UTC time>.json`, and stops early if Carousell blocks a request.
 
 Status (2026-10-27): run live with the default models: `carousearch eval --live` once over the seven prompts (about US$0.40; every plan sampled the listings and 25 of 26 plan checks passed after one fix and a re-run), and the owner's R15 prompt through `--plan-only` and `--plan-file`. Planning is consistent; execution quality still depends on the planner model (gpt-5.4-mini once spent its whole listing budget on search pages, and its plan review said so). docs/NEXT_STEPS.md, section 4.7, has the table.
+
+## Price tracker
+
+A price tracker follows the asking prices of one kind of item, split by the things that move its price but that Carousell has no field for, such as a variant or an expiry month written in the description. A **tracker spec** (one JSON file per tracker, in `data/trackers/<name>.json`, where `<name>` is the spec's own `name`) names up to three searches, up to eight fields to read from each listing (the same field specs as the agent's `extract_fields`: `str`, `int`, `float`, `date`, `bool` or `enum`, each with a hint), a keep rule on an enum field, and one to three fields to group by (a date field groups by month; a third field is described under "Sweeping a whole category" below). [docs/examples/price_tracker.example.json](docs/examples/price_tracker.example.json) is a full example:
+
+```json
+{
+  "name": "yamaha-r15",
+  "title": "Yamaha R15",
+  "searches": [{"query": "yamaha r15", "category": "7100", "price_min": 1000}],
+  "fields": [{"name": "listing_kind", "type": "enum", "enum_values": ["one_bike_full_price", "different_model", "..."],
+              "hint": "..."},
+             {"name": "variant", "type": "enum", "enum_values": ["V1", "V2", "V3", "V4", "M"], "hint": "..."},
+             {"name": "coe_expiry", "type": "date", "hint": "..."}],
+  "keep": {"field": "listing_kind", "values": ["one_bike_full_price"]},
+  "group_by": ["variant", "coe_expiry"]
+}
+```
+
+```bash
+cp docs/examples/price_tracker.example.json ~/carousearch/data/trackers/yamaha-r15.json
+.venv/bin/carousearch track --spec yamaha-r15                 # refresh, then print the ranges and the model cost
+.venv/bin/carousearch track --spec yamaha-r15 --report-only    # the stored report: no Carousell request, no model call
+```
+
+A refresh harvests the searches, fetches the page of every listing it has not read yet (or whose title, price or condition changed since), has the tracker's model fill the fields from the title, listed price and description, and stores them in `listing_facts`. The model is `TRACKER_MODEL` in `.env` (default `openai:gpt-5.4-mini`, which read stated expiry months better than the agent's worker model in the 2026-12-01 live run); its provider's key must be set. Each listing is read once; a changed field spec or `TRACKER_MODEL` reads them all again. A listing the model leaves out of its answer is not saved and is read again on the next refresh. At most `max_new_details` pages (150 by default) are fetched per refresh, and three failed pages stop the fetching; the rest wait for the next refresh. `--json` prints the report with every listing's id, title, price and link.
+
+The file name must match the spec's `name`: `track --spec <name>` refuses a file whose spec has another name, and `/prices` skips it with a warning in the log. An explicit path (`--spec path/to/file.json`) is not checked.
+
+In the web app, **Prices** (top right of the search page) lists the trackers, and `/prices/<name>` shows a tracker one section at a time as price bars above its posts. Both pages show stored data; adding and refreshing from the page are described below. A daily refresh is not scheduled yet: press Refresh, run `track` by hand, or run it from cron like the canary.
+
+A tracker's page (`web/price_view_models.py` and `web/price_bars.py`, built to [docs/PRICE_BARS_PLAN.md](docs/PRICE_BARS_PLAN.md)) works like this:
+
+- **Chips**: one per section (a value of the first `group_by` field) with its listing count. They are plain links (`?section=<key>`), so a section can be bookmarked; without one, the section with the most listings is shown.
+- **Bars**: one per group of the second `group_by` field, where a month is grouped by its year and "unknown" comes last. A bar runs from the group's lowest to its highest asking price on a price scale made for the section, with a tick at the median when the group has 3 or more prices; the range and median are written beside it. A bar's label jumps to the group's first post.
+- **Posts**: the section's listings group by group, each with its month and the months left, its price and its title, which opens the listing in a new tab.
+
+The per-month table of low, median and high is no longer on the page; `carousearch track` still prints it.
+
+**Adding and refreshing from the page** (built to [docs/TRACKER_ADD_PLAN.md](docs/TRACKER_ADD_PLAN.md); the jobs are in `web/tracker_jobs.py`):
+
+- **Add** on `/prices` takes the new tracker's name (what you would type into Carousell's search) and an existing tracker to copy ("like"). The new tracker gets one search: the copied tracker's first, with only the query replaced by the name in lower case; its file is `data/trackers/<name as a slug>.json`. A name that already has a tracker opens that tracker instead.
+- The job harvests that search, sends the copied tracker's fields and up to 60 listing titles to the tracker's model in one call, which adapts the field hints and allowed values to the new item (names, types and order stay the copied tracker's; a draft that changes them, or drops a value the keep rule needs, fails the job and nothing is saved), saves the spec, then refreshes it as `track` does (reusing the harvest just made).
+- **Refresh** on a tracker's page runs that refresh alone.
+- The browser goes to the tracker's page, which shows the job's stage ("Searching", "Drafting fields", "Reading 40 of 130") and reloads itself when the job is done. A failed job shows one short line, for example when no listing was found or Carousell blocked a request (the job stops at once; nothing retries).
+- One job runs at a time. It holds the Carousell client for its whole run, as an Ask run does: searches and listing details made meanwhile say they are waiting and run when it ends.
+- Add and Refresh are off in public demo mode, and replaced by a short note when the key of `TRACKER_MODEL`'s provider is not set.
+
+**Sweeping a whole category** (built to [docs/MARKET_SWEEP_PLAN.md](docs/MARKET_SWEEP_PLAN.md); [docs/examples/market_sweep.example.json](docs/examples/market_sweep.example.json) is a full example):
+
+- A spec whose searches have a `category` and no `query` harvests every listing of that category, so no listing is missed by a keyword. When one search would pass the page limit (`limits.max_pages`, at most 50), split it into price bands: `price_max` on the first search, `price_min` and `price_max` on the next, `price_min` on the last. A trial on 2026-12-01 harvested 2,580 listings of one sub-category through three bands.
+- With three `group_by` fields, the first splits the tracker. `/prices/<name>` then shows an index: one bar per value of the first field, largest first and "unknown" last, all on one scale; each label links to `?group=<value>`, which is a tracker's page as described above, by the second and third fields, with a back link to the index. A text (`str`) field groups without regard to case or spacing: `v3`, ` V3 ` and `V3` are one group, shown as `V3`.
+- The counts line's "N excluded" links to `/prices/<name>/excluded` (with `?group=<value>` on a group's page): every read listing the keep rule set aside, with the keep field's value that set it aside, its price and a link, so the model's judgement can be checked.
+- The price scale's top is fenced at the upper quartile plus three interquartile ranges, or the highest price when that is lower, so one placeholder price does not flatten every other bar. A bar past the fence is cut at the track's end; the numbers beside it stay exact. This applies to every tracker.
+- `carousearch track` prints the first two levels of a three-field tracker (the first field's groups, then the second field's); the third shows only on the page.
 
 ## Outreach: offer messages to sellers
 

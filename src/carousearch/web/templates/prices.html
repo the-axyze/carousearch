@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page">
+  <header class="site-header"><h1 class="brand"><a href="/">Carousearch</a></h1></header>
+  <h2 class="prices-heading">Prices</h2>
+  {%- if error %}
+  {% include "partials/error.html" %}
+  {%- elif rows %}
+  {%- if actions.enabled %}
+  <form class="prices-actions" hx-post="/prices" hx-target="#prices-actions-message" hx-swap="innerHTML"
+        hx-disabled-elt="find button">
+    <input class="search-input prices-title-input" type="text" name="title" maxlength="60" required
+           placeholder="New tracker's name" aria-label="New tracker's name" autocomplete="off">
+    <label class="muted" for="prices-like">like</label>
+    <select id="prices-like" class="select" name="like">
+      {%- for row in rows %}<option value="{{ row.name }}">{{ row.title }}</option>{%- endfor %}
+    </select>
+    <button class="search-button" type="submit">Add</button>
+    <div id="prices-actions-message" class="prices-actions-message"></div>
+  </form>
+  {%- elif actions.note %}
+  <p class="muted prices-note">{{ actions.note }}</p>
+  {%- endif %}
+  <table class="prices-list">
+    <thead><tr><th>Tracker</th><th class="prices-number">Listings</th><th class="prices-when">Updated</th></tr></thead>
+    <tbody>
+      {%- for row in rows %}
+      <tr>
+        <td><a href="{{ row.url }}">{{ row.title }}</a></td>
+        <td class="prices-number">{{ row.kept_count }}</td>
+        <td class="prices-when">{{ row.updated }}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  {%- else %}
+  <p class="notice">No price trackers yet.</p>
+  {%- endif %}
+</div>
+{% endblock %}
