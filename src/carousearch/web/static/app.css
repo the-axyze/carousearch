@@ -498,6 +498,14 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 .price-chart-dot { fill: var(--chart-dot); fill-opacity: 0.85; stroke: var(--surface); stroke-width: 2; }
 .price-chart-point { outline: none; }  /* the dot's stroke is the focus mark */
 .price-chart-point:hover .price-chart-dot, .price-chart-point:focus-visible .price-chart-dot, .price-chart-point.is-active .price-chart-dot { fill-opacity: 1; stroke: var(--text); }
+/* The tooltip app.js adds inside .price-chart-panels; pinned (a first tap on a touch screen) it shows an Open link. */
+.price-chart-tip { position: absolute; z-index: 5; max-width: 240px; padding: 8px 10px; font-size: 12.5px; line-height: 1.35; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--lift-shadow); pointer-events: none; }
+.price-chart-tip[hidden] { display: none; }
+.price-chart-tip strong, .price-chart-tip span { display: block; }
+.price-chart-tip span:last-of-type { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }  /* the title: two lines at most */
+.price-chart-open { display: none; }
+.price-chart-tip.is-pinned { pointer-events: auto; }
+.price-chart-tip.is-pinned .price-chart-open { display: inline-block; margin-top: 4px; }
 
 /* --- narrow screens --- */
 
