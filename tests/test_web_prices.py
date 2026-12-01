@@ -12,9 +12,8 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from carousearch import storage
-from carousearch.agent.settings import AgentSettings
 from carousearch.carousell.parse import parse_search_response
-from carousearch.config import DATABASE_FILE_NAME, ScreeningSettings
+from carousearch.config import DATABASE_FILE_NAME, DEFAULT_TRACKER_MODEL, ScreeningSettings
 from carousearch.filters.schema import SearchRequest
 from carousearch.market.facts import fields_key
 from carousearch.market.hashing import search_request_hash
@@ -79,7 +78,7 @@ def seed_data_folder(data_dir: Path) -> list[str]:
         run_id = storage.create_harvest_run(connection, request, search_request_hash(request), HARVESTED_AT)
         storage.add_run_listings(connection, run_id, listing_ids, 0)
         storage.finish_harvest_run(connection, run_id, HARVESTED_AT, 1, len(listing_ids), "no_more_pages")
-        key = fields_key(SPEC.fields, AgentSettings().worker_model)
+        key = fields_key(SPEC.fields, DEFAULT_TRACKER_MODEL)
         facts = [
             {"kind": "whole", "variant": "A", "expiry": "2029-01-15"},
             {"kind": "whole", "variant": "A", "expiry": "2029-01-20"},
@@ -138,6 +137,17 @@ def test_the_report_page_shows_sections_rows_and_listings(tmp_path: Path) -> Non
     assert f'{listing_ids[0]}/" target="_blank"' in page
     assert "S$579" in page
     assert carousell.calls == []
+
+
+def test_the_facts_are_read_under_the_tracker_model(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)  # facts stored under DEFAULT_TRACKER_MODEL
+    services, _ = build_services(tmp_path)
+    services.tracker_model = "openai:another-model"
+
+    with open_client(services) as client:
+        page = client.get("/prices/test-tracker").text
+
+    assert "0 listings · 0 excluded · 5 not read yet" in page
 
 
 def test_an_unknown_tracker_name_is_404(tmp_path: Path) -> None:

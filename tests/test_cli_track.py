@@ -12,15 +12,15 @@ import pytest
 
 from carousearch import cli
 from carousearch.agent.extraction import FieldSpec
-from carousearch.agent.settings import AgentSettings
 from carousearch.carousell.rate_limit import RateLimiter
+from carousearch.config import TrackerSettings
 from carousearch.language_models import ProviderKeys
 from carousearch.market.tracker_spec import TrackerSpec
 
 from fake_carousell import FakeCarousell
 
 NO_WAIT = ["--min-interval", "0", "--jitter", "0"]
-WORKER_MODEL = "openai:gpt-5-nano"
+TRACKER_MODEL = "openai:gpt-5-nano"
 BLOCK_ID = re.compile(r'<listing id="(\d+)">')
 
 SPEC_VALUES: dict[str, Any] = {
@@ -41,7 +41,7 @@ SPEC = TrackerSpec.model_validate(SPEC_VALUES)
 class FakeExtractor:
     """Answers every listing as a whole item of variant A."""
 
-    model_name = WORKER_MODEL
+    model_name = TRACKER_MODEL
 
     async def extract_fields(self, specs: Sequence[FieldSpec], listing_blocks: Sequence[str]) -> list[dict[str, Any]]:
         return [{"listing_id": BLOCK_ID.search(block).group(1), "kind": "whole", "variant": "A"}
@@ -54,7 +54,7 @@ def client_factory_that_must_not_run(rate_limiter: RateLimiter) -> None:
 
 def run_refresh(data_dir: Path, as_json: bool = False, carousell: FakeCarousell | None = None) -> int:
     return cli.run_track_command(
-        SPEC, AgentSettings(worker_model=WORKER_MODEL), data_dir, (carousell or FakeCarousell()).client,
+        SPEC, TrackerSettings(model=TRACKER_MODEL), data_dir, (carousell or FakeCarousell()).client,
         RateLimiter(0, 0), as_json, sys.stdout, sys.stderr, extractor=FakeExtractor(),
     )
 
@@ -89,7 +89,7 @@ def test_a_refresh_with_json_parses(tmp_path: Path, capsys) -> None:
 
 
 def test_report_only_makes_no_request_and_reads_stored_facts(tmp_path: Path, capsys, monkeypatch) -> None:
-    monkeypatch.setenv("AGENT_WORKER_MODEL", WORKER_MODEL)
+    monkeypatch.setenv("TRACKER_MODEL", TRACKER_MODEL)
     write_spec(tmp_path)
     run_refresh(tmp_path)
     capsys.readouterr()
@@ -134,7 +134,7 @@ def test_an_unknown_spec_name_is_a_usage_error(tmp_path: Path, capsys) -> None:
 )
 def test_a_missing_worker_key_is_a_usage_error(tmp_path: Path, capsys, model: str, variable: str) -> None:
     exit_code = cli.run_track_command(
-        SPEC, AgentSettings(worker_model=model, keys=ProviderKeys()), tmp_path, client_factory_that_must_not_run,
+        SPEC, TrackerSettings(model=model, keys=ProviderKeys()), tmp_path, client_factory_that_must_not_run,
         RateLimiter(0, 0), False, sys.stdout, sys.stderr,
     )
 
@@ -142,3 +142,6 @@ def test_a_missing_worker_key_is_a_usage_error(tmp_path: Path, capsys, model: st
     assert exit_code == 2
     assert captured.out == ""
     assert f"error: {variable} not set; the model {model} needs it." in captured.err
+    assert "TRACKER_MODEL" in captured.err
+    assert "--model" not in captured.err and "--worker-model" not in captured.err
+    assert len(captured.err.strip().splitlines()) == 1

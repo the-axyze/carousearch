@@ -49,7 +49,7 @@ async def prices_page(request: Request, services: Services) -> HTMLResponse:
     trackers: list[LoadedTracker] | ErrorMessage = []
     if services.data_dir is not None:
         trackers = await load_in_thread(
-            request, load_tracker_summaries, services.data_dir, services.agent.worker_model, services.screening.clock()
+            request, load_tracker_summaries, services.data_dir, services.tracker_model, services.screening.clock()
         )
     if isinstance(trackers, ErrorMessage):
         return TEMPLATES.TemplateResponse(request, "prices.html", {"error": trackers}, status_code=500)
@@ -63,7 +63,7 @@ async def tracker_page(request: Request, services: Services, name: TrackerName) 
     tracker: LoadedTracker | ErrorMessage | None = None
     if services.data_dir is not None:
         tracker = await load_in_thread(
-            request, load_tracker_report, services.data_dir, name, services.agent.worker_model,
+            request, load_tracker_report, services.data_dir, name, services.tracker_model,
             services.screening.clock(),
         )
     if isinstance(tracker, ErrorMessage):
@@ -84,23 +84,23 @@ async def load_in_thread[Result](request: Request, work: Callable[..., Result], 
         return GENERIC_ERROR_MESSAGE
 
 
-def load_tracker_summaries(data_dir: Path, worker_model_name: str, now: datetime) -> list[LoadedTracker]:
+def load_tracker_summaries(data_dir: Path, model_name: str, now: datetime) -> list[LoadedTracker]:
     """Every valid tracker spec in the data folder with its report, sorted by name."""
     specs = list_tracker_specs(data_dir / TRACKERS_DIR_NAME)
     with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
-        return [load_tracker(connection, spec, worker_model_name, now) for spec in specs]
+        return [load_tracker(connection, spec, model_name, now) for spec in specs]
 
 
-def load_tracker_report(data_dir: Path, name: str, worker_model_name: str, now: datetime) -> LoadedTracker | None:
+def load_tracker_report(data_dir: Path, name: str, model_name: str, now: datetime) -> LoadedTracker | None:
     """The report of the tracker whose spec has this name, or None when there is none."""
     spec = next((spec for spec in list_tracker_specs(data_dir / TRACKERS_DIR_NAME) if spec.name == name), None)
     if spec is None:
         return None
     with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
-        return load_tracker(connection, spec, worker_model_name, now)
+        return load_tracker(connection, spec, model_name, now)
 
 
-def load_tracker(connection: sqlite3.Connection, spec: TrackerSpec, worker_model_name: str, now: datetime) -> LoadedTracker:
-    tracked = load_tracked_listings(connection, spec, fields_key(spec.fields, worker_model_name))
+def load_tracker(connection: sqlite3.Connection, spec: TrackerSpec, model_name: str, now: datetime) -> LoadedTracker:
+    tracked = load_tracked_listings(connection, spec, fields_key(spec.fields, model_name))
     finished_times = [run.finished_at for run in latest_tracker_runs(connection, spec) if run.finished_at is not None]
     return LoadedTracker(price_range_report(spec, tracked, now), max(finished_times, default=None))

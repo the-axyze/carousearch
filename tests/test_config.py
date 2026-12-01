@@ -8,6 +8,7 @@ from carousearch.config import (
     WebAccessSettings,
     load_outreach_settings,
     load_telegram_settings,
+    load_tracker_settings,
     load_web_access_settings,
 )
 
@@ -74,6 +75,27 @@ def test_outreach_settings_are_read_from_the_environment(tmp_path: Path) -> None
 def test_malformed_outreach_settings_are_refused(tmp_path: Path, environment: dict[str, str]) -> None:
     with pytest.raises(ValueError):
         load_outreach_settings(environment=environment, env_file=tmp_path / "x")
+
+
+def test_tracker_model_defaults_to_mini_and_needs_its_key(tmp_path: Path) -> None:
+    settings = load_tracker_settings(environment={"AGENT_WORKER_MODEL": "openai:small"}, env_file=tmp_path / "x")
+
+    assert settings.model == "openai:gpt-5.4-mini"
+    assert settings.missing_key_variable() == "OPENAI_API_KEY"
+
+
+def test_tracker_model_is_read_from_the_environment(tmp_path: Path) -> None:
+    environment = {"TRACKER_MODEL": "anthropic:claude-haiku-5-5", "ANTHROPIC_API_KEY": "key"}
+
+    settings = load_tracker_settings(environment=environment, env_file=tmp_path / "x")
+
+    assert settings.model == "anthropic:claude-haiku-5-5"
+    assert settings.missing_key_variable() is None
+
+
+def test_a_tracker_model_without_a_provider_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        load_tracker_settings(environment={"TRACKER_MODEL": "no-provider"}, env_file=tmp_path / "x")
 
 
 def test_web_access_is_open_and_not_a_demo_by_default(tmp_path: Path) -> None:

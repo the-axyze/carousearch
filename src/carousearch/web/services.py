@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from carousearch.agent.judge_cache import JudgementCache, MemoryJudgementCache
 from carousearch.agent.settings import AgentSettings
+from carousearch.config import DEFAULT_TRACKER_MODEL
 from carousearch.filters.schema import CategoryFilter, ListingDetail, SearchRequest, SearchResult
 from carousearch.outreach.service import OutreachService
 from carousearch.screening.models import ScreenedListing
@@ -115,6 +116,7 @@ class WebServices:
     outreach_batches: OutreachBatchRegistry = field(default_factory=OutreachBatchRegistry)
     public_demo: bool = False  # WEB_PUBLIC_DEMO / --public: the pages say messages are not sent
     data_dir: Path | None = None  # the data folder the /prices pages read; None: no trackers and no database
+    tracker_model: str = DEFAULT_TRACKER_MODEL  # TRACKER_MODEL: the stored facts are keyed by it
 
 
 def search_and_screen(request: SearchRequest, services: WebServices) -> ScreenedPage:

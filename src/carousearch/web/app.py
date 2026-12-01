@@ -15,7 +15,13 @@ from carousearch.agent.judge_cache import SqliteJudgementCache
 from carousearch.agent.knowledge import DEFAULT_KNOWLEDGE_DIR
 from carousearch.agent.settings import AgentSettings
 from carousearch.carousell.client import CarousellClient, create_carousell_client
-from carousearch.config import DATABASE_FILE_NAME, OutreachSettings, ScreeningSettings, WebAccessSettings
+from carousearch.config import (
+    DATABASE_FILE_NAME,
+    OutreachSettings,
+    ScreeningSettings,
+    TrackerSettings,
+    WebAccessSettings,
+)
 from carousearch.outreach.service import build_outreach_service
 from carousearch.screening.pipeline import DEFAULT_MAX_DETAIL_FETCHES, ScreeningServices
 from carousearch.screening.price_resolver import NoopPriceResolver, build_price_resolver
@@ -42,6 +48,7 @@ class WebSettings:
     knowledge_dir: Path | None = DEFAULT_KNOWLEDGE_DIR  # the owner's notes the Ask planner reads and saves to
     outreach: OutreachSettings = field(default_factory=OutreachSettings)  # drafting model, caps, browser profile
     access: WebAccessSettings = field(default_factory=WebAccessSettings)  # password gate, public-demo mode
+    tracker: TrackerSettings = field(default_factory=TrackerSettings)  # the model the /prices facts are keyed by
 
 
 def create_app(settings: WebSettings, services_factory: ServicesFactory | None = None) -> FastAPI:
@@ -113,6 +120,7 @@ def build_web_services(settings: WebSettings, carousell_client: CarousellClient)
         outreach_missing_key=settings.outreach.missing_key_variable(),
         public_demo=settings.access.public_demo,
         data_dir=settings.data_dir,
+        tracker_model=settings.tracker.model,
     )
 
 

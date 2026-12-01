@@ -50,14 +50,17 @@ from carousearch.config import (
     DEFAULT_MCP_HTTP_PORT,
     TELEGRAM_BOT_TOKEN_VARIABLE,
     TELEGRAM_OWNER_ID_VARIABLE,
+    TRACKER_MODEL_VARIABLE,
     WEB_PASSWORD_VARIABLE,
     OutreachSettings,
     TelegramSettings,
+    TrackerSettings,
     WebAccessSettings,
     default_data_dir,
     load_outreach_settings,
     load_screening_settings,
     load_telegram_settings,
+    load_tracker_settings,
     load_web_access_settings,
 )
 from carousearch.filters.schema import MAX_PAGE_SIZE, Condition, DealMethod, SearchRequest, SearchResult, SortOrder
@@ -188,11 +191,9 @@ def main(
                 return run_analyze_command(client, spec, arguments.json, _reuse_window(arguments), data_dir, sys.stdout)
         if arguments.command == "track":
             tracker_spec = read_tracker_spec(arguments.spec, data_dir)
-            settings = load_agent_settings()
+            settings = load_tracker_settings()
             if arguments.report_only:
-                return run_track_report_command(
-                    tracker_spec, settings.worker_model, arguments.json, data_dir, sys.stdout
-                )
+                return run_track_report_command(tracker_spec, settings.model, arguments.json, data_dir, sys.stdout)
             return run_track_command(
                 tracker_spec, settings, data_dir, client_factory, rate_limiter, arguments.json, sys.stdout, sys.stderr
             )
@@ -213,7 +214,7 @@ def main(
                 access = public_web_access(access, arguments.host)
             settings = WebSettings(
                 data_dir=data_dir, screening=load_screening_settings(), agent=load_agent_settings(),
-                outreach=load_outreach_settings(), access=access,
+                outreach=load_outreach_settings(), access=access, tracker=load_tracker_settings(),
             )
             return run_web_command(settings, client_factory, rate_limiter, arguments.host, arguments.port)
         if arguments.command == "mcp":
@@ -648,7 +649,7 @@ def read_tracker_spec(spec_argument: str, data_dir: Path) -> TrackerSpec:
 
 def run_track_command(
     spec: TrackerSpec,
-    settings: AgentSettings,
+    settings: TrackerSettings,
     data_dir: Path,
     client_factory: ClientFactory,
     rate_limiter: RateLimiter,
@@ -657,12 +658,12 @@ def run_track_command(
     errors: TextIO,
     extractor: FactExtractor | None = None,
 ) -> int:
-    """Refresh the tracker (harvest, read new or changed listings with the worker model), then print the refresh
-    line, the report and the worker's cost (or the report JSON). `extractor` replaces the worker model (tests);
-    without it, the worker's provider key must be set."""
-    missing_key = settings.keys.missing_variable(settings.worker_model)
+    """Refresh the tracker (harvest, read new or changed listings with the tracker's model), then print the refresh
+    line, the report and the model's cost (or the report JSON). `extractor` replaces the model (tests); without it,
+    the model's provider key must be set."""
+    missing_key = settings.missing_key_variable()
     if extractor is None and missing_key:
-        print(describe_missing_agent_key(settings.worker_model, missing_key), file=errors)
+        print(describe_missing_tracker_key(settings.model, missing_key), file=errors)
         return EXIT_USAGE_ERROR
     # Imported here so the other commands do not pay for Pydantic AI.
     import pydantic_ai
@@ -675,9 +676,7 @@ def run_track_command(
     pydantic_ai.BANNER_ENABLED = False  # this command owns its output
     ledger = UsageLedger()
     try:
-        worker = extractor or WorkerJudge(
-            build_model(settings.worker_model, settings.keys), settings.worker_model, ledger
-        )
+        worker = extractor or WorkerJudge(build_model(settings.model, settings.keys), settings.model, ledger)
         with (
             client_factory(rate_limiter) as client,
             closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection,
@@ -697,15 +696,21 @@ def run_track_command(
     return EXIT_OK
 
 
-def run_track_report_command(
-    spec: TrackerSpec, worker_model: str, as_json: bool, data_dir: Path, output: TextIO
-) -> int:
-    """Print the tracker's report from stored data only: no Carousell request, no model call, no key needed."""
+def run_track_report_command(spec: TrackerSpec, model_name: str, as_json: bool, data_dir: Path, output: TextIO) -> int:
+    """Print the tracker's report from stored data only: no Carousell request, no model call, no key needed.
+    `model_name` is the tracker's model, which the stored facts are keyed by."""
     with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
-        tracked = load_tracked_listings(connection, spec, fields_key(spec.fields, worker_model))
+        tracked = load_tracked_listings(connection, spec, fields_key(spec.fields, model_name))
     report = price_range_report(spec, tracked, _now())
     print(render_price_ranges_json(report) if as_json else render_price_ranges_text(report), file=output)
     return EXIT_OK
+
+
+def describe_missing_tracker_key(model: str, variable: str) -> str:
+    return (
+        f"error: {variable} not set; the model {model} needs it. Add it to {DEFAULT_ENV_FILE} or the environment, "
+        f"or choose another model with {TRACKER_MODEL_VARIABLE}."
+    )
 
 
 def _now() -> datetime:
