@@ -122,6 +122,8 @@ def build_web_services(settings: WebSettings, carousell_client: CarousellClient)
         public_demo=settings.access.public_demo,
         data_dir=settings.data_dir,
         tracker_model=settings.tracker.model,
+        tracker_keys=settings.tracker.keys,
+        tracker_missing_key=settings.tracker.missing_key_variable(),
     )
 
 
