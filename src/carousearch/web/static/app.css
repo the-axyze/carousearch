@@ -13,7 +13,7 @@
   --accent-text: #ffffff;
   --accent-soft: rgba(37, 99, 235, 0.09);
   --accent-border: rgba(37, 99, 235, 0.42);
-  --chart-dot: #2563eb;
+  --chart-mark: #2563eb;
   --amber: #f59e0b;
   --amber-bg: #fde68a;
   --amber-text: #713f12;
@@ -42,7 +42,7 @@
     --accent-text: #0b1220;
     --accent-soft: rgba(110, 168, 254, 0.13);
     --accent-border: rgba(110, 168, 254, 0.5);
-    --chart-dot: #338ced;
+    --chart-mark: #338ced;
     --amber: #fbbf24;
     --amber-bg: #fcd34d;
     --amber-text: #422006;
@@ -461,7 +461,8 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 
 /* --- prices --- */
 
-/* The /prices pages: the tracker list, and per section a five-column grid whose rows open to their listings. */
+/* The /prices pages: the tracker list, and a tracker's page of section chips, one range bar per group on the
+   section's price scale (SVG with percent positions), and the section's posts. */
 .site-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .site-links { font-size: 13.5px; }
 .prices-heading { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
@@ -472,44 +473,22 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 .prices-number, .prices-when { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .prices-section { margin-top: 24px; }
 .prices-section-heading { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
-.prices-table { font-size: 13.5px; font-variant-numeric: tabular-nums; }
-.prices-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 0.6fr) repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px; border-bottom: 1px solid var(--border); }
-.prices-head { color: var(--muted); font-weight: 600; }
-.prices-group > summary { cursor: pointer; list-style: none; }
-.prices-group > summary::-webkit-details-marker { display: none; }
-.prices-group[open] > summary { background: var(--accent-soft); }
-.prices-listings { margin: 0; padding: 6px 8px 10px 24px; border-bottom: 1px solid var(--border); }
-.prices-listings li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.prices-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
+.prices-chip { padding: 4px 10px; font-size: 13px; color: inherit; text-decoration: none; border: 1px solid var(--border-strong); border-radius: 999px; }
+.prices-chip.is-selected { background: var(--accent-soft); border-color: var(--accent-border); }
+.prices-bars { font-size: 13.5px; font-variant-numeric: tabular-nums; margin-bottom: 28px; }
+.prices-bar-row { display: grid; grid-template-columns: 5.5rem 2.5rem minmax(0, 1fr) 12rem 5.5rem; gap: 10px; align-items: center; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+.prices-bar-head { color: var(--muted); font-weight: 600; }
+.prices-bar-track { display: block; overflow: visible; }
+.prices-bar-tick { fill: var(--muted); font-size: 11px; font-weight: 400; }
+.prices-bar-rail { stroke: var(--border); stroke-width: 1; }
+.prices-bar { stroke: var(--chart-mark); stroke-width: 10; stroke-linecap: round; }  /* round caps: one price shows as a dot */
+.prices-bar-middle { stroke: var(--text); stroke-width: 2; }
+.prices-bar-range, .prices-bar-median { white-space: nowrap; }
+.prices-posts { margin: 0; padding: 0; list-style: none; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.prices-post { display: grid; grid-template-columns: 9.5rem 5.5rem minmax(0, 1fr); gap: 10px; padding: 7px 8px; border-bottom: 1px solid var(--border); scroll-margin-top: 12px; }
+.prices-post:target { background: var(--accent-soft); }
 .prices-money, .prices-months { white-space: nowrap; }
-
-/* --- price chart --- */
-
-/* A tracker page's chart: one wide SVG plot, one dot per listing, each a link to its listing; chips pick a section. */
-.price-chart { margin-bottom: 28px; }
-.price-chart-heading { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
-.price-chart-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.price-chart-chip { padding: 4px 10px; font-size: 13px; border: 1px solid var(--border-strong); border-radius: 999px; cursor: pointer; }
-.price-chart-chip input { position: absolute; opacity: 0; pointer-events: none; }
-.price-chart-chip:has(input:checked) { background: var(--accent-soft); border-color: var(--accent-border); }
-.price-chart-chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-.price-chart-frame { position: relative; padding: 10px 12px 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.price-chart-plot { display: block; overflow: visible; }
-.price-chart-grid { stroke: var(--border); stroke-width: 1; }
-.price-chart-axis { stroke: var(--border-strong); stroke-width: 1; }
-.price-chart-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.price-chart-hit { fill: transparent; }
-.price-chart-dot { fill: var(--chart-dot); fill-opacity: 0.85; stroke: var(--surface); stroke-width: 2; }
-.price-chart-point { outline: none; }  /* the dot's stroke is the focus mark */
-.price-chart-point:hover .price-chart-dot, .price-chart-point:focus-visible .price-chart-dot, .price-chart-point.is-active .price-chart-dot { fill-opacity: 1; stroke: var(--text); }
-.price-chart-point.is-muted .price-chart-dot { fill: var(--faint); fill-opacity: 0.4; }
-/* The tooltip app.js adds inside .price-chart-frame; pinned (a first tap on a touch screen) it shows an Open link. */
-.price-chart-tip { position: absolute; z-index: 5; max-width: 240px; padding: 8px 10px; font-size: 12.5px; line-height: 1.35; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--lift-shadow); pointer-events: none; }
-.price-chart-tip[hidden] { display: none; }
-.price-chart-tip strong, .price-chart-tip span { display: block; }
-.price-chart-tip span:last-of-type { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }  /* the title: two lines at most */
-.price-chart-open { display: none; }
-.price-chart-tip.is-pinned { pointer-events: auto; }
-.price-chart-tip.is-pinned .price-chart-open { display: inline-block; margin-top: 4px; }
 
 /* --- narrow screens --- */
 
@@ -582,10 +561,17 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 }
 
 @media (max-width: 640px) {
-  /* Phones: the price grids keep five columns in the screen's width, with a smaller first column. */
-  .prices-table { font-size: 13px; }
-  .prices-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.5fr) repeat(3, minmax(0, 1fr)); gap: 4px; padding: 10px 4px; }
-  .prices-listings { padding-left: 12px; }
+  /* Phones: a bar row puts its label, count and range on one line and the bar under them, full width; the median
+     tick on the bar stands in for the median column. A post puts its link on a second line. */
+  .prices-bar-row { grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "label count range" "track track track"; gap: 4px 8px; padding: 9px 4px; }
+  .prices-bar-label { grid-area: label; }
+  .prices-bar-count { grid-area: count; }
+  .prices-bar-range { grid-area: range; text-align: right; }
+  .prices-bar-track { grid-area: track; }
+  .prices-bar-median { display: none; }
+  .prices-bar-head > span { display: none; }  /* the head row shows only the scale */
+  .prices-post { grid-template-columns: minmax(0, 1fr) auto; padding: 9px 4px; }
+  .prices-post a { grid-column: 1 / -1; }
   .site-links a { display: inline-flex; align-items: center; min-height: 44px; }
   .prices-months { display: block; }  /* the months left sit whole on their own line under the month */
 }

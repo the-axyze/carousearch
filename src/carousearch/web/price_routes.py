@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi import Path as PathParameter
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
@@ -26,7 +26,6 @@ from carousearch.market.facts import fields_key
 from carousearch.market.price_ranges import PriceRangeReport, price_range_report
 from carousearch.market.tracker import latest_tracker_runs, load_tracked_listings
 from carousearch.market.tracker_spec import TRACKERS_DIR_NAME, TrackerSpec, list_tracker_specs
-from carousearch.web.price_chart import price_chart
 from carousearch.web.price_view_models import UNKNOWN_TRACKER_MESSAGE, tracker_page_view, tracker_row
 from carousearch.web.routes import TEMPLATES, Services
 from carousearch.web.view_models import GENERIC_ERROR_MESSAGE, ErrorMessage
@@ -59,8 +58,13 @@ async def prices_page(request: Request, services: Services) -> HTMLResponse:
 
 
 @router.get("/prices/{name}", response_class=HTMLResponse)
-async def tracker_page(request: Request, services: Services, name: TrackerName) -> HTMLResponse:
-    """A tracker's price ranges per group, each row opening to its listings."""
+async def tracker_page(
+    request: Request,
+    services: Services,
+    name: TrackerName,
+    section: Annotated[str | None, Query(max_length=60)] = None,
+) -> HTMLResponse:
+    """One section of a tracker's price ranges: its chips, a range bar per bar group, and its posts."""
     tracker: LoadedTracker | ErrorMessage | None = None
     if services.data_dir is not None:
         tracker = await load_in_thread(
@@ -73,8 +77,7 @@ async def tracker_page(request: Request, services: Services, name: TrackerName) 
         context = {"error": UNKNOWN_TRACKER_MESSAGE}
         return TEMPLATES.TemplateResponse(request, "price_tracker.html", context, status_code=404)
     context = {
-        "view": tracker_page_view(tracker.report, tracker.updated_at),
-        "chart": price_chart(tracker.report),
+        "view": tracker_page_view(tracker.report, tracker.updated_at, section),
         "public_demo": services.public_demo,
     }
     return TEMPLATES.TemplateResponse(request, "price_tracker.html", context)

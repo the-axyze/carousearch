@@ -128,7 +128,7 @@ def test_the_list_page_shows_each_tracker(tmp_path: Path) -> None:
     assert carousell.calls == []
 
 
-def test_the_report_page_shows_sections_rows_and_listings(tmp_path: Path) -> None:
+def test_the_report_page_shows_the_largest_section_with_bars_and_posts(tmp_path: Path) -> None:
     listing_ids = seed_data_folder(tmp_path)
     services, carousell = build_services(tmp_path)
 
@@ -139,67 +139,52 @@ def test_the_report_page_shows_sections_rows_and_listings(tmp_path: Path) -> Non
     assert response.status_code == 200
     assert "<h2 class=\"prices-heading\">Test tracker</h2>" in page
     assert "3 listings · 1 excluded · 1 not read yet · updated 1 Dec 09:05" in page
-    assert "Jan 2029 <span class=\"muted prices-months\">25 mo</span>" in page
-    assert "unknown" in page
+    assert (
+        '<a class="prices-chip is-selected" href="/prices/test-tracker?section=A" aria-current="true">'
+        'A <span class="muted">2</span></a>'
+    ) in page
+    assert '<a class="prices-chip" href="/prices/test-tracker?section=B">B <span class="muted">1</span></a>' in page
+    assert '<h3 class="prices-section-heading">A <span class="muted">2 · ' in page
     assert ">expiry<" in page
-    assert '<a href="https://www.carousell.sg/p/' in page
-    assert f'{listing_ids[0]}/" target="_blank"' in page
+    assert page.count('<div class="prices-bar-row') == 2  # the head and the one 2029 bar
+    assert '<a class="prices-bar-label" href="#group-2029">2029</a>' in page
+    assert page.count('<li class="prices-post"') == 2
+    assert '<li class="prices-post" id="group-2029">' in page
+    assert "Jan 2029 <span class=\"muted prices-months\">25 mo</span>" in page
+    for listing_id in listing_ids[:2]:
+        assert f'{listing_id}/" target="_blank" rel="noopener noreferrer"' in page
+    assert f"{listing_ids[2]}/" not in page
     assert "S$579" in page
     assert carousell.calls == []
 
 
-def chart_markup(page: str) -> str:
-    start = page.index('<section class="price-chart"')
-    return page[start:page.index("</section>", start)]
-
-
-def test_the_report_page_shows_a_chart_chip_per_section_and_a_dot_per_listing(tmp_path: Path) -> None:
+def test_a_section_parameter_shows_that_section_and_selects_its_chip(tmp_path: Path) -> None:
     listing_ids = seed_data_folder(tmp_path)
-    services, carousell = build_services(tmp_path)
-
-    with open_client(services) as client:
-        page = client.get("/prices/test-tracker").text
-
-    chart = chart_markup(page)
-    assert "Price by expiry" in chart
-    assert chart.count('<label class="price-chart-chip">') == 3  # All, A and B
-    assert '<input type="radio" name="chart-section" value="" checked> All' in chart
-    assert chart.count('<a class="price-chart-point"') == 3
-    for listing_id in listing_ids[:3]:
-        assert f'{listing_id}/" target="_blank" rel="noopener noreferrer"' in chart
-    assert [chart.count(f'data-section="{section}"') for section in (0, 1)] == [2, 1]
-    assert ">no date</text>" in chart
-    assert carousell.calls == []
-
-
-def test_a_tracker_without_a_date_group_has_no_chart(tmp_path: Path) -> None:
-    seed_data_folder(tmp_path)
-    spec_file = tmp_path / "trackers" / "test-tracker.json"
-    spec_file.write_text(json.dumps({**SPEC_VALUES, "group_by": ["variant"]}), encoding="utf-8")
     services, _ = build_services(tmp_path)
 
     with open_client(services) as client:
-        page = client.get("/prices/test-tracker").text
+        page = client.get("/prices/test-tracker", params={"section": "B"}).text
 
-    assert "3 listings" in page
-    assert "price-chart" not in page
+    assert '<a class="prices-chip is-selected" href="/prices/test-tracker?section=B" aria-current="true">' in page
+    assert '<a class="prices-chip" href="/prices/test-tracker?section=A">' in page
+    assert '<h3 class="prices-section-heading">B <span class="muted">1 · ' in page
+    assert '<a class="prices-bar-label" href="#group-unknown">unknown</a>' in page
+    assert page.count('<li class="prices-post"') == 1
+    assert f'{listing_ids[2]}/" target="_blank"' in page
 
 
-def test_a_chart_with_one_section_has_no_chips(tmp_path: Path) -> None:
+def test_an_unknown_section_parameter_shows_the_default_section(tmp_path: Path) -> None:
     seed_data_folder(tmp_path)
-    spec_file = tmp_path / "trackers" / "test-tracker.json"
-    spec_file.write_text(json.dumps({**SPEC_VALUES, "group_by": ["expiry", "variant"]}), encoding="utf-8")
     services, _ = build_services(tmp_path)
 
     with open_client(services) as client:
-        page = client.get("/prices/test-tracker").text
+        response = client.get("/prices/test-tracker", params={"section": "nope"})
 
-    chart = chart_markup(page)
-    assert chart.count('<a class="price-chart-point"') == 3
-    assert "price-chart-chip" not in chart
+    assert response.status_code == 200
+    assert '<h3 class="prices-section-heading">A <span class="muted">2 · ' in response.text
 
 
-def test_a_listing_title_is_escaped_in_the_chart(tmp_path: Path) -> None:
+def test_a_listing_title_is_escaped_in_the_posts(tmp_path: Path) -> None:
     listing_ids = seed_data_folder(tmp_path)
     title = 'Listing <1> "quoted"'
     with closing(storage.open_database(tmp_path / DATABASE_FILE_NAME)) as connection:
@@ -210,10 +195,22 @@ def test_a_listing_title_is_escaped_in_the_chart(tmp_path: Path) -> None:
     with open_client(services) as client:
         page = client.get("/prices/test-tracker").text
 
-    chart = chart_markup(page)
     assert title not in page
-    assert 'data-title="Listing &lt;1&gt; &#34;quoted&#34;"' in chart
-    assert 'aria-label="S$579 · A · Jan 2029 · 25 mo · Listing &lt;1&gt; &#34;quoted&#34;"' in chart
+    assert 'rel="noopener noreferrer">Listing &lt;1&gt; &#34;quoted&#34;</a>' in page
+
+
+def test_a_tracker_without_kept_listings_shows_no_section(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)  # facts stored under DEFAULT_TRACKER_MODEL: none read under another model
+    services, _ = build_services(tmp_path)
+    services.tracker_model = "openai:another-model"
+
+    with open_client(services) as client:
+        page = client.get("/prices/test-tracker").text
+
+    assert "<h2 class=\"prices-heading\">Test tracker</h2>" in page
+    assert "0 listings · 0 excluded · 5 not read yet" in page
+    assert "prices-chip" not in page
+    assert "prices-section" not in page
 
 
 def test_the_facts_are_read_under_the_tracker_model(tmp_path: Path) -> None:
