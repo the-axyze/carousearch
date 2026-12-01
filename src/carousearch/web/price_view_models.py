@@ -47,7 +47,7 @@ class PriceRow:  # one table row of a section; opens to its listings
 class SectionView:
     label: str
     summary: str  # "12 · S$3,000 to S$5,200"
-    column: str  # the second group_by field's name; "" when the tracker groups by one field
+    column: str  # the second group_by field's name, as words; "" when the tracker groups by one field
     rows: list[PriceRow]
 
 
@@ -68,7 +68,7 @@ def tracker_row(report: PriceRangeReport, updated_at: datetime | None) -> Tracke
 
 
 def tracker_page_view(report: PriceRangeReport, updated_at: datetime | None) -> TrackerPageView:
-    column = report.spec.group_by[1] if len(report.spec.group_by) > 1 else ""
+    column = field_heading(report.spec.group_by[1]) if len(report.spec.group_by) > 1 else ""
     return TrackerPageView(
         title=report.spec.title,
         counts=counts_line(report, updated_at),
@@ -112,6 +112,11 @@ def price_row(key: str, stats: PriceStats, listings: Sequence[ListingRow], now: 
         high=whole_dollars(stats.maximum),
         listings=[ListingLink(row.title, row.listing_url, whole_dollars(row.price)) for row in listings],
     )
+
+
+def field_heading(field_name: str) -> str:
+    """A field name as a column heading: "expiry_month" reads "expiry month"."""
+    return field_name.replace("_", " ")
 
 
 def month_label(key: str) -> str:

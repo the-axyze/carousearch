@@ -22,7 +22,13 @@ from carousearch.market.tracker_spec import TrackerSpec
 from carousearch.screening.pipeline import ScreeningServices
 from carousearch.storage import ListingRow
 from carousearch.web.app import WebSettings, create_app
-from carousearch.web.price_view_models import format_updated, month_label, tracker_page_view, whole_dollars
+from carousearch.web.price_view_models import (
+    field_heading,
+    format_updated,
+    month_label,
+    tracker_page_view,
+    whole_dollars,
+)
 from carousearch.web.services import WebServices
 
 from fixture_files import load_json_fixture
@@ -216,6 +222,11 @@ def test_month_label() -> None:
     assert month_label("2029-01") == "Jan 2029"
     assert month_label("unknown") == "unknown"
     assert month_label("A") == "A"
+
+
+def test_field_heading_reads_as_words() -> None:
+    assert field_heading("expiry_month") == "expiry month"
+    assert field_heading("variant") == "variant"
 
 
 def test_format_updated_is_singapore_time() -> None:
