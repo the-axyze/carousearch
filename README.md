@@ -527,7 +527,7 @@ A refresh harvests the searches, fetches the page of every listing it has not re
 
 The file name must match the spec's `name`: `track --spec <name>` refuses a file whose spec has another name, and `/prices` skips it with a warning in the log. An explicit path (`--spec path/to/file.json`) is not checked.
 
-In the web app, **Prices** (top right of the search page) lists the trackers, and `/prices/<name>` shows a tracker one section at a time as price bars above its posts. Both pages read stored data only. A daily refresh is not scheduled yet: run `track` by hand, or from cron like the canary.
+In the web app, **Prices** (top right of the search page) lists the trackers, and `/prices/<name>` shows a tracker one section at a time as price bars above its posts. Both pages show stored data; adding and refreshing from the page are described below. A daily refresh is not scheduled yet: press Refresh, run `track` by hand, or run it from cron like the canary.
 
 A tracker's page (`web/price_view_models.py` and `web/price_bars.py`, built to [docs/PRICE_BARS_PLAN.md](docs/PRICE_BARS_PLAN.md)) works like this:
 
@@ -536,6 +536,15 @@ A tracker's page (`web/price_view_models.py` and `web/price_bars.py`, built to [
 - **Posts**: the section's listings group by group, each with its month and the months left, its price and its title, which opens the listing in a new tab.
 
 The per-month table of low, median and high is no longer on the page; `carousearch track` still prints it.
+
+**Adding and refreshing from the page** (built to [docs/TRACKER_ADD_PLAN.md](docs/TRACKER_ADD_PLAN.md); the jobs are in `web/tracker_jobs.py`):
+
+- **Add** on `/prices` takes the new tracker's name (what you would type into Carousell's search) and an existing tracker to copy ("like"). The new tracker gets one search: the copied tracker's first, with only the query replaced by the name in lower case; its file is `data/trackers/<name as a slug>.json`. A name that already has a tracker opens that tracker instead.
+- The job harvests that search, sends the copied tracker's fields and up to 60 listing titles to the tracker's model in one call, which adapts the field hints and allowed values to the new item (names, types and order stay the copied tracker's; a draft that changes them, or drops a value the keep rule needs, fails the job and nothing is saved), saves the spec, then refreshes it as `track` does (reusing the harvest just made).
+- **Refresh** on a tracker's page runs that refresh alone.
+- The browser goes to the tracker's page, which shows the job's stage ("Searching", "Drafting fields", "Reading 40 of 130") and reloads itself when the job is done. A failed job shows one short line, for example when no listing was found or Carousell blocked a request (the job stops at once; nothing retries).
+- One job runs at a time. It holds the Carousell client for its whole run, as an Ask run does: searches and listing details made meanwhile say they are waiting and run when it ends.
+- Add and Refresh are off in public demo mode, and replaced by a short note when the key of `TRACKER_MODEL`'s provider is not set.
 
 ## Outreach: offer messages to sellers
 
