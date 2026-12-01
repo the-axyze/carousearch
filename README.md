@@ -529,6 +529,8 @@ The file name must match the spec's `name`: `track --spec <name>` refuses a file
 
 In the web app, **Prices** (top right of the search page) lists the trackers, and `/prices/<name>` shows each group's low, median and high, a row per month or value that opens to its listings. Both pages read stored data only. A daily refresh is not scheduled yet: run `track` by hand, or from cron like the canary.
 
+When a tracker groups by a date field, `/prices/<name>` also draws a chart above its tables (`web/price_chart.py`): one panel per section, one dot per kept listing at its month and price, and each dot a link that opens the listing in a new tab (hover, focus or a first tap shows its price, month and title). Listings without a month sit in a "no date" lane at the right edge of each panel, and the tables stay below the chart as the table view.
+
 ## Outreach: offer messages to sellers
 
 After an Ask run, outreach drafts one short offer per kept listing (a percentage below the asking price, specific to that listing), lets you review the batch once, and sends it from your own Carousell account through a browser profile you logged into by hand: one message at a time, 30 to 60 seconds apart, at most 10 new conversations a day, and never twice to the same listing or seller. The full guide, the safety policy and how to check the page selectors after your first login are in [docs/OUTREACH.md](docs/OUTREACH.md).
