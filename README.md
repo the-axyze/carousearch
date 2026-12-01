@@ -501,7 +501,7 @@ Status (2026-10-27): run live with the default models: `carousearch eval --live`
 
 ## Price tracker
 
-A price tracker follows the asking prices of one kind of item, split by the things that move its price but that Carousell has no field for, such as a variant or an expiry month written in the description. A **tracker spec** (one JSON file per tracker, in `data/trackers/<name>.json`, where `<name>` is the spec's own `name`) names up to three searches, up to eight fields to read from each listing (the same field specs as the agent's `extract_fields`: `str`, `int`, `float`, `date`, `bool` or `enum`, each with a hint), a keep rule on an enum field, and one or two fields to group by (a date field groups by month). [docs/examples/price_tracker.example.json](docs/examples/price_tracker.example.json) is a full example:
+A price tracker follows the asking prices of one kind of item, split by the things that move its price but that Carousell has no field for, such as a variant or an expiry month written in the description. A **tracker spec** (one JSON file per tracker, in `data/trackers/<name>.json`, where `<name>` is the spec's own `name`) names up to three searches, up to eight fields to read from each listing (the same field specs as the agent's `extract_fields`: `str`, `int`, `float`, `date`, `bool` or `enum`, each with a hint), a keep rule on an enum field, and one to three fields to group by (a date field groups by month; a third field is described under "Sweeping a whole category" below). [docs/examples/price_tracker.example.json](docs/examples/price_tracker.example.json) is a full example:
 
 ```json
 {
@@ -545,6 +545,14 @@ The per-month table of low, median and high is no longer on the page; `carousear
 - The browser goes to the tracker's page, which shows the job's stage ("Searching", "Drafting fields", "Reading 40 of 130") and reloads itself when the job is done. A failed job shows one short line, for example when no listing was found or Carousell blocked a request (the job stops at once; nothing retries).
 - One job runs at a time. It holds the Carousell client for its whole run, as an Ask run does: searches and listing details made meanwhile say they are waiting and run when it ends.
 - Add and Refresh are off in public demo mode, and replaced by a short note when the key of `TRACKER_MODEL`'s provider is not set.
+
+**Sweeping a whole category** (built to [docs/MARKET_SWEEP_PLAN.md](docs/MARKET_SWEEP_PLAN.md); [docs/examples/market_sweep.example.json](docs/examples/market_sweep.example.json) is a full example):
+
+- A spec whose searches have a `category` and no `query` harvests every listing of that category, so no listing is missed by a keyword. When one search would pass the page limit (`limits.max_pages`, at most 50), split it into price bands: `price_max` on the first search, `price_min` and `price_max` on the next, `price_min` on the last. A trial on 2026-12-01 harvested 2,580 listings of one sub-category through three bands.
+- With three `group_by` fields, the first splits the tracker. `/prices/<name>` then shows an index: one bar per value of the first field, largest first and "unknown" last, all on one scale; each label links to `?group=<value>`, which is a tracker's page as described above, by the second and third fields, with a back link to the index. A text (`str`) field groups without regard to case or spacing: `v3`, ` V3 ` and `V3` are one group, shown as `V3`.
+- The counts line's "N excluded" links to `/prices/<name>/excluded` (with `?group=<value>` on a group's page): every read listing the keep rule set aside, with the keep field's value that set it aside, its price and a link, so the model's judgement can be checked.
+- The price scale's top is fenced at the upper quartile plus three interquartile ranges, or the highest price when that is lower, so one placeholder price does not flatten every other bar. A bar past the fence is cut at the track's end; the numbers beside it stay exact. This applies to every tracker.
+- `carousearch track` prints the first two levels of a three-field tracker (the first field's groups, then the second field's); the third shows only on the page.
 
 ## Outreach: offer messages to sellers
 
