@@ -48,7 +48,8 @@ def new_search_request(template: TrackerSpec, title: str) -> SearchRequest:
 
 def build_field_draft_prompt(template: TrackerSpec, title: str, listing_titles: Sequence[str]) -> str:
     fields = [field.model_dump(mode="json", exclude_none=True) for field in template.fields]
-    lines = [f"Template tracker: {template.title}", "Template fields:", json.dumps(fields, indent=2, ensure_ascii=False)]
+    lines = [f"Template tracker: {template.title}", "Template fields:"]
+    lines.append(json.dumps(fields, indent=2, ensure_ascii=False))
     if template.keep is not None:
         lines.append(f"Keep field: {template.keep.field}; keep values: {', '.join(template.keep.values)}")
     lines += [f"New tracker: {title}", "", "Titles of listings found for the new tracker:", "<listing_titles>"]

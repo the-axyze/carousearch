@@ -55,7 +55,8 @@ def sample(carousell: FakeCarousell, connection, limit: int = 60) -> list[str]:
 
 
 def fixture_titles() -> list[str]:
-    return [listing.title for listing in parse_search_response(load_json_fixture("search_price_condition.json")).listings]
+    listings = parse_search_response(load_json_fixture("search_price_condition.json")).listings
+    return [listing.title for listing in listings]
 
 
 def test_the_sample_is_the_harvested_titles(connection) -> None:
