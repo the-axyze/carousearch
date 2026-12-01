@@ -120,6 +120,23 @@ def seed_data_folder(data_dir: Path) -> list[str]:
     return listing_ids
 
 
+def seed_sweep_tracker(data_dir: Path, listing_ids: list[str]) -> None:
+    """A second spec over the same harvest, with three group fields, and its facts for four of the five listings:
+    item X has two kept listings and one excluded, item Y one kept."""
+    path = data_dir / "trackers" / "sweep-tracker.json"
+    path.write_text(json.dumps(THREE_FIELD_SPEC_VALUES), encoding="utf-8")
+    facts = [
+        {"kind": "whole", "variant": "A", "expiry": "2029-01-15", "item": "x"},
+        {"kind": "whole", "variant": "B", "expiry": "2029-01-20", "item": " X "},
+        {"kind": "whole", "variant": "A", "expiry": None, "item": "y"},
+        {"kind": "part", "variant": "A", "expiry": None, "item": "x"},
+    ]
+    key = fields_key(THREE_FIELD_SPEC.fields, DEFAULT_TRACKER_MODEL)
+    with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
+        for listing_id, listing_facts in zip(listing_ids, facts, strict=False):
+            storage.save_listing_facts(connection, key, listing_id, listing_facts, HARVESTED_AT)
+
+
 def build_services(data_dir: Path | None) -> tuple[WebServices, RecordingCarousell]:
     carousell = RecordingCarousell()
     screening = ScreeningServices(client=carousell, store=None, resolver=None, clock=Clock())
@@ -159,7 +176,9 @@ def test_the_report_page_shows_the_largest_section_with_bars_and_posts(tmp_path:
     page = response.text
     assert response.status_code == 200
     assert "<h2 class=\"prices-heading\">Test tracker</h2>" in page
-    assert "3 listings · 1 excluded · 1 not read yet · updated 1 Dec 09:05" in page
+    assert (
+        '3 listings · <a href="/prices/test-tracker/excluded">1 excluded</a> · 1 not read yet · updated 1 Dec 09:05'
+    ) in page
     assert (
         '<a class="prices-chip is-selected" href="/prices/test-tracker?section=A" aria-current="true">'
         'A <span class="muted">2</span></a>'
@@ -203,6 +222,72 @@ def test_an_unknown_section_parameter_shows_the_default_section(tmp_path: Path) 
 
     assert response.status_code == 200
     assert '<h3 class="prices-section-heading">A <span class="muted">2 · ' in response.text
+
+
+def test_a_three_field_tracker_shows_one_bar_per_item_linking_to_its_page(tmp_path: Path) -> None:
+    seed_sweep_tracker(tmp_path, seed_data_folder(tmp_path))
+    services, carousell = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices/sweep-tracker")
+
+    page = response.text
+    assert response.status_code == 200
+    assert '<h2 class="prices-heading">Sweep tracker</h2>' in page
+    assert "prices-back" not in page
+    assert '<a href="/prices/sweep-tracker/excluded">1 excluded</a>' in page
+    assert "prices-chip" not in page
+    assert page.count('<div class="prices-bar-row') == 3  # the head, X and Y
+    assert '<span class="prices-bar-label">item</span>' in page
+    assert '<a class="prices-bar-label" href="/prices/sweep-tracker?group=X">X</a>' in page
+    assert '<a class="prices-bar-label" href="/prices/sweep-tracker?group=Y">Y</a>' in page
+    assert "prices-section-heading" not in page
+    assert "prices-post" not in page
+    assert carousell.calls == []
+
+
+def test_a_group_parameter_shows_that_items_page(tmp_path: Path) -> None:
+    listing_ids = seed_data_folder(tmp_path)
+    seed_sweep_tracker(tmp_path, listing_ids)
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        page = client.get("/prices/sweep-tracker", params={"group": "X"}).text
+
+    assert '<p class="prices-back"><a href="/prices/sweep-tracker">‹ Sweep tracker</a></p>' in page
+    assert '<h2 class="prices-heading">Sweep tracker · X</h2>' in page
+    assert '2 listings · <a href="/prices/sweep-tracker/excluded?group=X">1 excluded</a>' in page
+    assert '<a class="prices-chip is-selected" href="/prices/sweep-tracker?group=X&amp;section=A"' in page
+    assert '<a class="prices-chip" href="/prices/sweep-tracker?group=X&amp;section=B">' in page
+    assert '<h3 class="prices-section-heading">A <span class="muted">1 · ' in page
+    assert '<a class="prices-bar-label" href="#group-2029">2029</a>' in page
+    assert page.count('<li class="prices-post"') == 1
+    assert f'{listing_ids[0]}/" target="_blank"' in page
+
+
+def test_an_unknown_group_shows_no_section(tmp_path: Path) -> None:
+    seed_sweep_tracker(tmp_path, seed_data_folder(tmp_path))
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices/sweep-tracker", params={"group": "nope"})
+
+    assert response.status_code == 200
+    assert "0 listings · 0 excluded" in response.text
+    assert "prices-section" not in response.text
+
+
+def test_a_two_field_tracker_ignores_the_group_parameter(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        page = client.get("/prices/test-tracker", params={"group": "A"}).text
+
+    assert '<h2 class="prices-heading">Test tracker</h2>' in page
+    assert "prices-back" not in page
+    assert '<a class="prices-chip is-selected" href="/prices/test-tracker?section=A" aria-current="true">' in page
+    assert '<a href="/prices/test-tracker/excluded">1 excluded</a>' in page
 
 
 def test_a_listing_title_is_escaped_in_the_posts(tmp_path: Path) -> None:

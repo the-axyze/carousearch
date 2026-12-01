@@ -6,9 +6,12 @@
   {%- if error %}
   {% include "partials/error.html" %}
   {%- else %}
+  {%- if back_url %}<p class="prices-back"><a href="{{ back_url }}">‹ {{ title }}</a></p>{%- endif %}
   <h2 class="prices-heading">{{ heading }}</h2>
   {%- if view %}
-  <p class="muted prices-counts">{{ view.counts }}</p>
+  <p class="muted prices-counts">
+    {%- for part in view.counts %}{% if not loop.first %} · {% endif %}{% if part.url %}<a href="{{ part.url }}">{{ part.text }}</a>{% else %}{{ part.text }}{% endif %}{% endfor -%}
+  </p>
   {%- endif %}
   {%- if job %}
   {% include "partials/tracker_job.html" %}
@@ -33,7 +36,9 @@
   {%- if view.section %}
   {%- set section = view.section %}
   <section class="prices-section">
+    {%- if section.label %}
     <h3 class="prices-section-heading">{{ section.label }} <span class="muted">{{ section.summary }}</span></h3>
+    {%- endif %}
     <div class="prices-bars">
       <div class="prices-bar-row prices-bar-head">
         <span class="prices-bar-label">{{ section.column }}</span><span class="prices-bar-count">n</span>
@@ -46,7 +51,7 @@
       </div>
       {%- for row in section.bars %}
       <div class="prices-bar-row">
-        <a class="prices-bar-label" href="#{{ row.anchor }}">{{ row.label }}</a><span class="prices-bar-count">{{ row.count }}</span>
+        <a class="prices-bar-label" href="{{ row.href }}">{{ row.label }}</a><span class="prices-bar-count">{{ row.count }}</span>
         <svg class="prices-bar-track" width="100%" height="16" role="img" aria-label="{{ row.range }}">
           <line class="prices-bar-rail" x1="0" x2="100%" y1="8" y2="8"/>
           <line class="prices-bar" x1="{{ row.bar.left }}%" x2="{{ row.bar.right }}%" y1="8" y2="8"/>
@@ -58,6 +63,7 @@
       </div>
       {%- endfor %}
     </div>
+    {%- if section.posts %}
     <h3 class="prices-section-heading">Posts <span class="muted">{{ section.posts|length }}</span></h3>
     <ul class="prices-posts">
       {%- for post in section.posts %}
@@ -68,6 +74,7 @@
       </li>
       {%- endfor %}
     </ul>
+    {%- endif %}
   </section>
   {%- endif %}
   {%- endif %}

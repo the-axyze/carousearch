@@ -465,6 +465,7 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
    section's price scale (SVG with percent positions), and the section's posts. */
 .site-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .site-links { font-size: 13.5px; }
+.prices-back { margin: 0 0 6px; font-size: 13.5px; }
 .prices-heading { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
 .prices-counts { margin-bottom: 20px; font-size: 13.5px; }
 .prices-list { width: 100%; border-collapse: collapse; font-size: 13.5px; }
