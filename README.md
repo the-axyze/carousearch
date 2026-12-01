@@ -32,7 +32,7 @@ src/carousearch/
   market/render.py       analysis result as text / JSON (pure)
   market/tracker_spec.py TrackerSpec: a price tracker's searches, fields, keep rule and grouping; files in data/trackers/
   market/facts.py        the key a tracker's facts are stored under, which listings need reading, the listing block (pure)
-  market/tracker.py      refresh_tracker (harvest, listing pages, worker model, listing_facts), load_tracked_listings
+  market/tracker.py      refresh_tracker (harvest, listing pages, TRACKER_MODEL, listing_facts), load_tracked_listings
   market/price_ranges.py, price_range_render.py  price ranges per group, as text / JSON (pure)
   screening/models.py    Tag, ResolvedPrice, ScreenedListing (the contract for --json and the web front end)
   screening/rules.py     title, description and price rules, and dollar-amount extraction (pure)
@@ -501,14 +501,15 @@ Status (2026-10-27): run live with the default models: `carousearch eval --live`
 
 ## Price tracker
 
-A price tracker follows the asking prices of one kind of item, split by the things that move its price but that Carousell has no field for, such as a variant or an expiry month written in the description. A **tracker spec** (one JSON file per tracker, in `data/trackers/<name>.json`) names up to three searches, up to eight fields to read from each listing (the same field specs as the agent's `extract_fields`: `str`, `int`, `float`, `date`, `bool` or `enum`, each with a hint), a keep rule on an enum field, and one or two fields to group by (a date field groups by month). [docs/examples/price_tracker.example.json](docs/examples/price_tracker.example.json) is a full example:
+A price tracker follows the asking prices of one kind of item, split by the things that move its price but that Carousell has no field for, such as a variant or an expiry month written in the description. A **tracker spec** (one JSON file per tracker, in `data/trackers/<name>.json`, where `<name>` is the spec's own `name`) names up to three searches, up to eight fields to read from each listing (the same field specs as the agent's `extract_fields`: `str`, `int`, `float`, `date`, `bool` or `enum`, each with a hint), a keep rule on an enum field, and one or two fields to group by (a date field groups by month). [docs/examples/price_tracker.example.json](docs/examples/price_tracker.example.json) is a full example:
 
 ```json
 {
   "name": "yamaha-r15",
   "title": "Yamaha R15",
   "searches": [{"query": "yamaha r15", "category": "7100", "price_min": 1000}],
-  "fields": [{"name": "listing_kind", "type": "enum", "enum_values": ["one_bike_full_price", "..."], "hint": "..."},
+  "fields": [{"name": "listing_kind", "type": "enum", "enum_values": ["one_bike_full_price", "different_model", "..."],
+              "hint": "..."},
              {"name": "variant", "type": "enum", "enum_values": ["V1", "V2", "V3", "V4", "M"], "hint": "..."},
              {"name": "coe_expiry", "type": "date", "hint": "..."}],
   "keep": {"field": "listing_kind", "values": ["one_bike_full_price"]},
@@ -522,7 +523,9 @@ cp docs/examples/price_tracker.example.json ~/carousearch/data/trackers/yamaha-r
 .venv/bin/carousearch track --spec yamaha-r15 --report-only    # the stored report: no Carousell request, no model call
 ```
 
-A refresh harvests the searches, fetches the page of every listing it has not read yet (or whose title, price or condition changed since), has the worker model fill the fields from the title, listed price and description, and stores them in `listing_facts`. Each listing is read once; a changed field spec or worker model reads them all again. At most `max_new_details` pages (150 by default) are fetched per refresh, and three failed pages stop the fetching; the rest wait for the next refresh. `--json` prints the report with every listing's id, title, price and link.
+A refresh harvests the searches, fetches the page of every listing it has not read yet (or whose title, price or condition changed since), has the tracker's model fill the fields from the title, listed price and description, and stores them in `listing_facts`. The model is `TRACKER_MODEL` in `.env` (default `openai:gpt-5.4-mini`, which read stated expiry months better than the agent's worker model in the 2026-12-01 live run); its provider's key must be set. Each listing is read once; a changed field spec or `TRACKER_MODEL` reads them all again. A listing the model leaves out of its answer is not saved and is read again on the next refresh. At most `max_new_details` pages (150 by default) are fetched per refresh, and three failed pages stop the fetching; the rest wait for the next refresh. `--json` prints the report with every listing's id, title, price and link.
+
+The file name must match the spec's `name`: `track --spec <name>` refuses a file whose spec has another name, and `/prices` skips it with a warning in the log. An explicit path (`--spec path/to/file.json`) is not checked.
 
 In the web app, **Prices** (top right of the search page) lists the trackers, and `/prices/<name>` shows each group's low, median and high, a row per month or value that opens to its listings. Both pages read stored data only. A daily refresh is not scheduled yet: run `track` by hand, or from cron like the canary.
 
