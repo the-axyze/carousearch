@@ -1,9 +1,10 @@
-"""The price trackers' read-only pages: GET /prices (one row per tracker spec in <data dir>/trackers) and
-GET /prices/{name} (a tracker's price ranges). Thin: load in a worker thread, build the view, render. Stored data
-only: no Carousell request, no model call. The loaders here do the SQLite and file I/O.
+"""The price trackers' pages: GET /prices (one row per tracker spec in <data dir>/trackers) and GET /prices/{name} (a
+tracker's price ranges), from stored data only. GET /prices/{name}/job polls a tracker job; POST /prices/{name}/refresh
+starts one. The POSTs need the page's own HTMX header; the job itself is in web/tracker_jobs.py. Thin: load in a
+worker thread, build the view, render. The loaders here do the SQLite and file I/O.
 
-These routes open their own short-lived database connection instead of the shared one: they are read-only and must
-not wait for the one-call-at-a-time lock (`WebServices.turn`) that an Ask run holds for its whole run.
+The pages open their own short-lived database connection instead of the shared one: they are read-only and must not
+wait for the one-call-at-a-time lock (`WebServices.turn`) that an Ask run or a tracker job holds for its whole run.
 """
 
 import logging
@@ -26,8 +27,20 @@ from carousearch.market.facts import fields_key
 from carousearch.market.price_ranges import PriceRangeReport, price_range_report
 from carousearch.market.tracker import latest_tracker_runs, load_tracked_listings
 from carousearch.market.tracker_spec import TRACKERS_DIR_NAME, TrackerSpec, find_tracker_spec, list_tracker_specs
-from carousearch.web.price_view_models import UNKNOWN_TRACKER_MESSAGE, tracker_page_view, tracker_row
-from carousearch.web.routes import TEMPLATES, Services
+from carousearch.web.price_view_models import (
+    JOB_RUNNING_MESSAGE,
+    NOT_IN_DEMO_MESSAGE,
+    UNKNOWN_TRACKER_MESSAGE,
+    TrackerActions,
+    shown_job,
+    tracker_actions,
+    tracker_page_view,
+    tracker_row,
+    tracker_url,
+)
+from carousearch.web.routes import TEMPLATES, Services, refuse_unless_from_the_page
+from carousearch.web.services import WebServices
+from carousearch.web.tracker_jobs import start_refresh_job
 from carousearch.web.view_models import GENERIC_ERROR_MESSAGE, ErrorMessage
 
 logger = logging.getLogger(__name__)
@@ -73,14 +86,84 @@ async def tracker_page(
         )
     if isinstance(tracker, ErrorMessage):
         return TEMPLATES.TemplateResponse(request, "price_tracker.html", {"error": tracker}, status_code=500)
-    if tracker is None:
+    latest = services.tracker_jobs.latest_for(name)
+    job = shown_job(latest)
+    if tracker is None and job is None:
         context = {"error": UNKNOWN_TRACKER_MESSAGE}
         return TEMPLATES.TemplateResponse(request, "price_tracker.html", context, status_code=404)
     context = {
-        "view": tracker_page_view(tracker.report, tracker.updated_at, section),
+        "heading": tracker.report.spec.title if tracker is not None else latest.title,
+        "view": None if tracker is None else tracker_page_view(tracker.report, tracker.updated_at, section),
+        "job": job,
+        "actions": actions_for(services),
+        "refresh_url": f"{tracker_url(name)}/refresh",
         "public_demo": services.public_demo,
     }
     return TEMPLATES.TemplateResponse(request, "price_tracker.html", context)
+
+
+@router.get("/prices/{name}/job", response_class=HTMLResponse)
+async def tracker_job_partial(request: Request, services: Services, name: TrackerName) -> HTMLResponse:
+    """The job's progress while it runs, its failure once it fails; otherwise (done, or no job) an empty answer that
+    reloads the page."""
+    job = shown_job(services.tracker_jobs.latest_for(name))
+    if job is None:
+        return reload_page()
+    return TEMPLATES.TemplateResponse(request, "partials/tracker_job.html", {"job": job})
+
+
+@router.post("/prices/{name}/refresh", response_class=HTMLResponse)
+async def start_tracker_refresh(request: Request, services: Services, name: TrackerName) -> HTMLResponse:
+    """Refresh an existing tracker in the background and send the browser to its page. Refused: not from the page
+    (403), public demo (403), off or no key (409), a job running (409), no such tracker (404)."""
+    refusal = (
+        refuse_unless_from_the_page(request)
+        or refuse_when_off(request, services)
+        or refuse_while_a_job_runs(request, services)
+    )
+    if refusal is not None:
+        return refusal
+    spec = await run_in_threadpool(find_tracker_spec, services.data_dir / TRACKERS_DIR_NAME, name)
+    if spec is None:
+        return prices_message(request, UNKNOWN_TRACKER_MESSAGE, 404)
+    start_refresh_job(services, spec)
+    logger.info("Tracker %s: refresh started", name)
+    return go_to(tracker_url(name))
+
+
+def actions_for(services: WebServices) -> TrackerActions:
+    return tracker_actions(services.public_demo, services.data_dir is not None, services.tracker_missing_key)
+
+
+def refuse_when_off(request: Request, services: WebServices) -> HTMLResponse | None:
+    """A refusal when Add and Refresh are off: 403 with NOT_IN_DEMO_MESSAGE in public demo mode, else 409 with the
+    reason."""
+    actions = actions_for(services)
+    if actions.enabled:
+        return None
+    if services.public_demo:
+        return prices_message(request, NOT_IN_DEMO_MESSAGE, 403)
+    return prices_message(request, ErrorMessage(actions.note), 409)
+
+
+def refuse_while_a_job_runs(request: Request, services: WebServices) -> HTMLResponse | None:
+    """409 with JOB_RUNNING_MESSAGE while a tracker job runs."""
+    if services.tracker_jobs.active() is None:
+        return None
+    return prices_message(request, JOB_RUNNING_MESSAGE, 409)
+
+
+def prices_message(request: Request, error: ErrorMessage, status_code: int) -> HTMLResponse:
+    return TEMPLATES.TemplateResponse(request, "partials/error.html", {"error": error}, status_code=status_code)
+
+
+def go_to(url: str) -> HTMLResponse:
+    """Send the page's browser to `url`: htmx follows the HX-Redirect header."""
+    return HTMLResponse("", headers={"HX-Redirect": url})
+
+
+def reload_page() -> HTMLResponse:
+    return HTMLResponse("", headers={"HX-Refresh": "true"})
 
 
 async def load_in_thread[Result](request: Request, work: Callable[..., Result], *arguments: Any) -> Result | ErrorMessage:

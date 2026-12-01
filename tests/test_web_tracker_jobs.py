@@ -2,7 +2,6 @@
 FunctionModel and a temporary data folder. No network, no model calls."""
 
 import asyncio
-import json
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -33,11 +32,11 @@ from fake_carousell import FakeCarousell
 from tracker_examples import (
     NOW,
     TEMPLATE,
-    TEMPLATE_VALUES,
     TrackerModel,
     blocked_response,
     drafted_fields,
     empty_search_response,
+    seed_template,
     tracker_services,
 )
 
@@ -100,11 +99,6 @@ def test_stopping_the_registry_asks_every_job_to_stop() -> None:
 # --- the job bodies -----------------------------------------------------------------------------------------------
 
 
-def write_template(data_dir: Path) -> None:
-    (data_dir / "trackers").mkdir(parents=True)
-    (data_dir / "trackers" / "test-tracker.json").write_text(json.dumps(TEMPLATE_VALUES), encoding="utf-8")
-
-
 def run_add(services: WebServices) -> TrackerJob:
     job = services.tracker_jobs.start("other-item-2", "Other item 2", NOW)
     asyncio.run(run_job(job, services, lambda: add_tracker_body(job, services, TEMPLATE)))
@@ -112,7 +106,7 @@ def run_add(services: WebServices) -> TrackerJob:
 
 
 def add_job_setup(tmp_path: Path, carousell: FakeCarousell | None = None, **model_options: Any):
-    write_template(tmp_path)
+    seed_template(tmp_path)
     carousell = carousell or FakeCarousell()
     model = TrackerModel(drafted_fields(), ADDED_FACTS, **model_options)
     return tracker_services(tmp_path, carousell, model), carousell, model
@@ -138,7 +132,7 @@ def test_an_add_job_saves_the_new_tracker_and_reads_its_listings(tmp_path: Path)
 
 
 def test_a_refresh_job_stores_facts_under_the_templates_key(tmp_path: Path) -> None:
-    write_template(tmp_path)
+    seed_template(tmp_path)
     services = tracker_services(tmp_path, FakeCarousell(), TrackerModel(drafted_fields(), TEMPLATE_FACTS))
     job = services.tracker_jobs.start("test-tracker", "Test tracker", NOW)
 
@@ -160,7 +154,7 @@ def test_no_listings_fails_the_job_and_saves_nothing(tmp_path: Path) -> None:
 
 
 def test_a_draft_that_does_not_fit_fails_the_job_and_saves_nothing(tmp_path: Path) -> None:
-    write_template(tmp_path)
+    seed_template(tmp_path)
     renamed = drafted_fields(kind={"name": "sort", "type": "enum", "enum_values": ["whole"], "hint": "Renamed."})
     services = tracker_services(tmp_path, FakeCarousell(), TrackerModel(renamed, ADDED_FACTS))
 

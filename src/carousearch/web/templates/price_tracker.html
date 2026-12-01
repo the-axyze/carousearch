@@ -6,8 +6,23 @@
   {%- if error %}
   {% include "partials/error.html" %}
   {%- else %}
-  <h2 class="prices-heading">{{ view.title }}</h2>
+  <h2 class="prices-heading">{{ heading }}</h2>
+  {%- if view %}
   <p class="muted prices-counts">{{ view.counts }}</p>
+  {%- endif %}
+  {%- if job %}
+  {% include "partials/tracker_job.html" %}
+  {%- endif %}
+  {%- if view and actions.enabled and not (job and job.running) %}
+  <form class="prices-actions" hx-post="{{ refresh_url }}" hx-target="#prices-actions-message" hx-swap="innerHTML"
+        hx-disabled-elt="find button">
+    <button class="secondary-button" type="submit">Refresh</button>
+    <div id="prices-actions-message" class="prices-actions-message"></div>
+  </form>
+  {%- elif view and actions.note %}
+  <p class="muted prices-note">{{ actions.note }}</p>
+  {%- endif %}
+  {%- if view %}
   {%- if view.chips %}
   <nav class="prices-chips" aria-label="Group">
     {%- for chip in view.chips %}
@@ -54,6 +69,7 @@
       {%- endfor %}
     </ul>
   </section>
+  {%- endif %}
   {%- endif %}
   {%- endif %}
 </div>

@@ -1,0 +1,9 @@
+{#- A tracker job. It asks for itself again every 2 s while it runs; when it is done the answer reloads the page. -#}
+<div id="tracker-job" class="tracker-job"
+     {%- if job.running %} hx-get="{{ job.poll_url }}" hx-trigger="every 2s" hx-swap="outerHTML" hx-target="this"{% endif %}>
+  {%- if job.running %}
+  <p class="ask-status"><span class="ask-spinner" aria-hidden="true"></span>{{ job.status }}</p>
+  {%- else %}
+  {% with error = job.error %}{% include "partials/error.html" %}{% endwith %}
+  {%- endif %}
+</div>

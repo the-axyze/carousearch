@@ -489,6 +489,11 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 .prices-post { display: grid; grid-template-columns: 9.5rem 5.5rem minmax(0, 1fr); gap: 10px; padding: 7px 8px; border-bottom: 1px solid var(--border); scroll-margin-top: 12px; }
 .prices-post:target { background: var(--accent-soft); }
 .prices-money, .prices-months { white-space: nowrap; }
+.prices-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 20px; }
+.prices-actions-message { flex-basis: 100%; }
+.prices-actions-message:empty { display: none; }
+.prices-note { margin: 0 0 20px; font-size: 13.5px; }
+.tracker-job { margin: 0 0 20px; }
 
 /* --- narrow screens --- */
 

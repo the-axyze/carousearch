@@ -2,6 +2,7 @@
 answers for the fakes, a scripted tracker model and the web services a tracker job runs with."""
 
 import copy
+import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,3 +105,9 @@ def tracker_services(data_dir: Path, carousell: FakeCarousell, model: TrackerMod
         "tracker_language_model": FunctionModel(model),
     }
     return WebServices(**(values | changes))
+
+
+def seed_template(data_dir: Path) -> None:
+    """Only the template's spec file: every harvest goes through the fake."""
+    (data_dir / "trackers").mkdir(parents=True)
+    (data_dir / "trackers" / "test-tracker.json").write_text(json.dumps(TEMPLATE_VALUES), encoding="utf-8")
