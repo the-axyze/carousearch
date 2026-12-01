@@ -150,7 +150,7 @@ def chart_markup(page: str) -> str:
     return page[start:page.index("</section>", start)]
 
 
-def test_the_report_page_shows_a_chart_panel_per_section_and_a_dot_per_listing(tmp_path: Path) -> None:
+def test_the_report_page_shows_a_chart_chip_per_section_and_a_dot_per_listing(tmp_path: Path) -> None:
     listing_ids = seed_data_folder(tmp_path)
     services, carousell = build_services(tmp_path)
 
@@ -159,10 +159,12 @@ def test_the_report_page_shows_a_chart_panel_per_section_and_a_dot_per_listing(t
 
     chart = chart_markup(page)
     assert "Price by expiry" in chart
-    assert chart.count('<figure class="price-chart-panel">') == 2
+    assert chart.count('<label class="price-chart-chip">') == 3  # All, A and B
+    assert '<input type="radio" name="chart-section" value="" checked> All' in chart
     assert chart.count('<a class="price-chart-point"') == 3
     for listing_id in listing_ids[:3]:
         assert f'{listing_id}/" target="_blank" rel="noopener noreferrer"' in chart
+    assert [chart.count(f'data-section="{section}"') for section in (0, 1)] == [2, 1]
     assert ">no date</text>" in chart
     assert carousell.calls == []
 
@@ -180,6 +182,20 @@ def test_a_tracker_without_a_date_group_has_no_chart(tmp_path: Path) -> None:
     assert "price-chart" not in page
 
 
+def test_a_chart_with_one_section_has_no_chips(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)
+    spec_file = tmp_path / "trackers" / "test-tracker.json"
+    spec_file.write_text(json.dumps({**SPEC_VALUES, "group_by": ["expiry", "variant"]}), encoding="utf-8")
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        page = client.get("/prices/test-tracker").text
+
+    chart = chart_markup(page)
+    assert chart.count('<a class="price-chart-point"') == 3
+    assert "price-chart-chip" not in chart
+
+
 def test_a_listing_title_is_escaped_in_the_chart(tmp_path: Path) -> None:
     listing_ids = seed_data_folder(tmp_path)
     title = 'Listing <1> "quoted"'
@@ -194,7 +210,7 @@ def test_a_listing_title_is_escaped_in_the_chart(tmp_path: Path) -> None:
     chart = chart_markup(page)
     assert title not in page
     assert 'data-title="Listing &lt;1&gt; &#34;quoted&#34;"' in chart
-    assert "· Listing &lt;1&gt; &#34;quoted&#34;</title>" in chart
+    assert 'aria-label="S$579 · A · Jan 2029 · 25 mo · Listing &lt;1&gt; &#34;quoted&#34;"' in chart
 
 
 def test_the_facts_are_read_under_the_tracker_model(tmp_path: Path) -> None:

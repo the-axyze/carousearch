@@ -484,20 +484,24 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 
 /* --- price chart --- */
 
-/* A tracker page's chart: one SVG panel per section, one dot per listing; each dot is a link to its listing. */
+/* A tracker page's chart: one wide SVG plot, one dot per listing, each a link to its listing; chips pick a section. */
 .price-chart { margin-bottom: 28px; }
 .price-chart-heading { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
-.price-chart-panels { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; position: relative; }
-.price-chart-panel { margin: 0; padding: 10px 10px 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.price-chart-panel figcaption { font-size: 13.5px; font-weight: 600; }
-.price-chart-panel svg { display: block; width: 100%; height: auto; overflow: visible; }
+.price-chart-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.price-chart-chip { padding: 4px 10px; font-size: 13px; border: 1px solid var(--border-strong); border-radius: 999px; cursor: pointer; }
+.price-chart-chip input { position: absolute; opacity: 0; pointer-events: none; }
+.price-chart-chip:has(input:checked) { background: var(--accent-soft); border-color: var(--accent-border); }
+.price-chart-chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.price-chart-frame { position: relative; padding: 10px 12px 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.price-chart-plot { display: block; overflow: visible; }
 .price-chart-grid { stroke: var(--border); stroke-width: 1; }
 .price-chart-axis { stroke: var(--border-strong); stroke-width: 1; }
-.price-chart-tick { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.price-chart-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .price-chart-hit { fill: transparent; }
 .price-chart-dot { fill: var(--chart-dot); fill-opacity: 0.85; stroke: var(--surface); stroke-width: 2; }
 .price-chart-point { outline: none; }  /* the dot's stroke is the focus mark */
 .price-chart-point:hover .price-chart-dot, .price-chart-point:focus-visible .price-chart-dot, .price-chart-point.is-active .price-chart-dot { fill-opacity: 1; stroke: var(--text); }
+.price-chart-point.is-muted .price-chart-dot { fill: var(--faint); fill-opacity: 0.4; }
 /* The tooltip app.js adds inside .price-chart-panels; pinned (a first tap on a touch screen) it shows an Open link. */
 .price-chart-tip { position: absolute; z-index: 5; max-width: 240px; padding: 8px 10px; font-size: 12.5px; line-height: 1.35; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--lift-shadow); pointer-events: none; }
 .price-chart-tip[hidden] { display: none; }
