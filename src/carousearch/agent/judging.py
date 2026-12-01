@@ -8,13 +8,15 @@ No I/O here: agent/worker.py sends these prompts, agent/local_tools.py fetches w
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
-from pydantic_ai.messages import BinaryContent, UserContent
 
 from carousearch.photos import Photo
 from carousearch.screening.models import format_sgd
+
+if TYPE_CHECKING:  # Pydantic AI is imported only when a photo prompt is built (build_photo_prompt)
+    from pydantic_ai.messages import UserContent
 
 ListingVerdictValue = Literal["yes", "no", "unsure"]
 
@@ -99,8 +101,10 @@ def cut_description(description: str, max_characters: int = DESCRIPTION_CHARACTE
     return text if len(text) <= max_characters else text[:max_characters] + " [cut]"
 
 
-def build_photo_prompt(criterion: str, photos: Sequence[tuple[str, Photo]]) -> list[UserContent]:
+def build_photo_prompt(criterion: str, photos: Sequence[tuple[str, Photo]]) -> "list[UserContent]":
     """The criterion, then each listing id followed by its photo."""
+    from pydantic_ai.messages import BinaryContent  # imported here so the pure parts load without Pydantic AI
+
     content: list[UserContent] = [f"Criterion: {criterion}\nOne photo per listing follows, each after its listing id."]
     for listing_id, photo in photos:
         content.append(f"Listing {listing_id}:")
