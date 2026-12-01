@@ -414,3 +414,7 @@ Built on branch `feature/outreach` (from `feature/generic-planning`): after an A
 ## Web app on a phone, password gate and public demo (2026-10-31)
 
 On `feature/outreach`: every page works at 360 to 414 px (stacked outreach tables, 16 px fields, 44 px tap targets, no sideways page scroll; screenshots `docs/examples/web-mobile*.png`). `WEB_PASSWORD` turns on HTTP Basic auth for every request, static files included (`web/access.py`). `carousearch web --public` needs the password, binds 127.0.0.1 only and turns on public-demo mode (`WEB_PUBLIC_DEMO`), in which the outreach service makes every send a dry run and each page carries a banner. README, "Showing it on a phone", has the quick-tunnel steps. Tests: 1218 offline (1183 before), ruff clean.
+
+## Price tracker status (2026-12-01)
+
+On `feature/price-tracker` (from `feature/outreach`), built to [PRICE_TRACKER_PLAN.md](PRICE_TRACKER_PLAN.md): a tracker spec (`data/trackers/<name>.json`) names searches, fields to read from each listing, a keep rule and one or two fields to group by. `carousearch track` harvests the searches, reads each new or changed listing's page once with the worker model (`listing_facts`, keyed by the field specs and the model), and prints price ranges per group; `--report-only` reprints the stored report with no request. The web app's read-only `/prices` and `/prices/<name>` show the same report from stored data. No item knowledge in code: the item lives only in the spec file. Tests: 1290 offline (1218 before), ruff clean. Not run live yet (plan step 11); no daily schedule.

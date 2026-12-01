@@ -1,6 +1,6 @@
 # carousearch: working rules for Claude Code
 
-Carousearch is a single-user, personal tool for searching Carousell Singapore (carousell.sg) through its undocumented internal JSON endpoints, and for flagging listings whose shown price does not apply to what was searched. It has a local web app (the main interface), a Telegram bot, a CLI, an MCP server for external agent hosts, an in-app agent (`carousearch ask`, the web app's Ask mode) that uses the same MCP tools, and outreach, which drafts and sends offer messages to a run's sellers from the owner's own logged-in account (docs/OUTREACH.md). The agent plans first and executes an agreed plan; it has no knowledge of any kind of item built in (see "Agent: no item knowledge" below).
+Carousearch is a single-user, personal tool for searching Carousell Singapore (carousell.sg) through its undocumented internal JSON endpoints, and for flagging listings whose shown price does not apply to what was searched. It has a local web app (the main interface), a Telegram bot, a CLI, an MCP server for external agent hosts, an in-app agent (`carousearch ask`, the web app's Ask mode) that uses the same MCP tools, outreach, which drafts and sends offer messages to a run's sellers from the owner's own logged-in account (docs/OUTREACH.md), and a price tracker, which reads chosen fields from every listing of a few searches once and shows asking-price ranges per group (`carousearch track`, `/prices`; docs/PRICE_TRACKER_PLAN.md). The agent plans first and executes an agreed plan; it has no knowledge of any kind of item built in (see "Agent: no item knowledge" below).
 
 The live plan, current state and open questions are in [docs/NEXT_STEPS.md](docs/NEXT_STEPS.md). Read it before starting work.
 
@@ -9,7 +9,7 @@ The live plan, current state and open questions are in [docs/NEXT_STEPS.md](docs
 Every front end builds a `SearchRequest` and calls `CarousellClient`. Nothing else talks to Carousell, except outreach's browser (`outreach/browser.py`), which sends chat messages from the owner's logged-in Chromium profile under its own rules (see Hard constraints).
 
 ```
-front ends   cli.py (14 commands) · bot/ · web/ · mcp_server.py · agent/ (via mcp_server's tools)
+front ends   cli.py (15 commands) · bot/ · web/ · mcp_server.py · agent/ (via mcp_server's tools)
                  │
                  ▼
 shared core  SearchRequest (filters/schema.py) ──> CarousellClient (carousell/client.py) ──> carousell.sg
@@ -21,14 +21,14 @@ shared core  SearchRequest (filters/schema.py) ──> CarousellClient (carousel
 | `filters/payload.py` | `SearchRequest` to Carousell's search body; the only place with Carousell codes (pure) |
 | `carousell/client.py` | bootstrap (cookies + CSRF), `search`, `get_listing`, `get_photo`, `get_category_filters`; all Carousell network I/O through one `RateLimiter` |
 | `carousell/parse.py`, `errors.py`, `rate_limit.py`, `categories.py` | response parsing and block detection (pure), typed errors, 1.0 s ± 0.3 s pacing, the category tree snapshot (`category_tree.json`) |
-| `storage.py` | SQLite (`data/carousearch.db`): seen listings, detail cache, saved searches, price cache, judgement cache, market tables |
+| `storage.py` | SQLite (`data/carousearch.db`): seen listings, detail cache, saved searches, price cache, judgement cache, market tables, `listing_facts` (a tracker's fields per listing) |
 | `screening/` | `rules.py` (pure tags), `models.py` (`Tag`, `ResolvedPrice`, `ScreenedListing`), `pipeline.py` (`screen_listings`, I/O injected), `price_resolver.py` (the worker model through Pydantic AI, or Noop), `store.py` |
-| `market/` | `harvest` (pages into `listings` + `harvest_runs`), `analysis` and `render` (pure statistics), `hashing`, `limits` |
+| `market/` | `harvest` (pages into `listings` + `harvest_runs`), `analysis` and `render` (pure statistics), `hashing`, `limits`; the price tracker: `tracker_spec` (`TrackerSpec`, files in `data/trackers/`), `facts` (pure: fields key, which listings need reading, the listing block), `tracker` (`refresh_tracker`, `load_tracked_listings`; I/O), `price_ranges` and `price_range_render` (pure) |
 | `photos.py`, `language_models.py` | downsize a photo for a model (pure, Pillow); vendor-neutral model strings and provider keys for the planner and worker tiers |
 | `canary.py`, `fixture_capture.py` | daily health check; dev command that refreshes `tests/fixtures/` |
 | `config.py`, `text_render.py`, `cli.py` | settings from `.env`, data dir, ports; terminal output; the `carousearch` command |
 | `bot/` | Telegram wizard: `state.py`, `keyboard.py`, `messages.py`, `price_input.py` (pure), `session_store.py` (in memory), `handlers.py` (I/O), `app.py` |
-| `web/` | FastAPI + Jinja2 + HTMX: `app.py`, `access.py` (the WEB_PASSWORD Basic-auth gate), `routes.py` (thin), `outreach_routes.py` + `outreach_runs.py` + `outreach_view_models.py` (the Message sellers panel, send batches in a worker thread, `/outreach`), `services.py` (blocking work, one call at a time), `query_params.py`, `view_models.py` and `prompt_view_models.py` (pure), `prompt_runs.py` (Ask mode's runs: plan, then execute on the owner's word; in-memory registry), `templates/`, `static/` (no build step; one stylesheet, phone rules in its 640px blocks) |
+| `web/` | FastAPI + Jinja2 + HTMX: `app.py`, `access.py` (the WEB_PASSWORD Basic-auth gate), `routes.py` (thin), `outreach_routes.py` + `outreach_runs.py` + `outreach_view_models.py` (the Message sellers panel, send batches in a worker thread, `/outreach`), `services.py` (blocking work, one call at a time), `query_params.py`, `view_models.py` and `prompt_view_models.py` (pure), `prompt_runs.py` (Ask mode's runs: plan, then execute on the owner's word; in-memory registry), `price_routes.py` + `price_view_models.py` (the read-only `/prices` pages: they read `WebServices.data_dir` through their own short-lived connection, never the shared one or its lock), `templates/`, `static/` (no build step; one stylesheet, phone rules in its 640px blocks) |
 | `mcp_server.py` | `build_server(McpServices)`: `search_listings`, `listing_details`, `listing_photo`, `screening_tags`, `category_fields`, `sample_descriptions`, `usage_notes`. A connector only: no filtering, ranking or LLM calls |
 | `agent/` planning layer | `plan.py` (`SearchPlan`, `PlanItemStatus`, checks; pure), `templates.py` (generic method templates; pure), `knowledge.py` (the owner's `knowledge/` notes), `planning.py` (`plan_prompt`: planner with the discovery tools on a small budget), `prompt.py` (method-only instructions), `evals.py` (the cross-category eval set and its plan checks) |
 | `agent/` execution | `run_prompt.py` (`execute_plan`, and `run_prompt` for both phases), `toolsets.py` (`ToolCallGate`, the hook every tool call passes through), `local_tools.py` (`run_python`, `extract_fields`, `judge_listings`, `judge_photos`, `photo_metrics`), `extraction.py`, `judging.py`, `worker.py`, `judge_cache.py`, `sandbox.py`, `listings_db.py`, `photo_metrics.py`, `run_photos.py`, `web_search.py`, `run_directory.py` |
@@ -58,6 +58,7 @@ All of these except `whoami` and `--help` can reach carousell.sg. See the hard c
 .venv/bin/carousearch listing <listing_id> [--json]
 .venv/bin/carousearch harvest "<query>" [search filters] [--max-pages N] [--max-age-days N] [--no-reuse]
 .venv/bin/carousearch analyze --spec docs/examples/analysis_spec.example.json [--json]
+.venv/bin/carousearch track --spec <path or name> [--json] [--report-only]   # --report-only: stored data, no requests
 .venv/bin/carousearch canary                  # exit 0 = Carousell access works; appends to data/canary.log
 .venv/bin/carousearch capture-fixtures        # dev only, about 5 live requests, overwrites tests/fixtures/
 .venv/bin/carousearch bot                     # needs TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_ID; one poller at a time
@@ -77,7 +78,7 @@ On the owner's machine the bot and web app run under `nohup` (commands in docs/N
 ## Tests and checks
 
 ```bash
-.venv/bin/pytest                 # offline; 1218 passed, 1 deselected at 2026-10-31
+.venv/bin/pytest                 # offline; 1290 passed, 1 deselected at 2026-12-01
 .venv/bin/pytest -m live         # 1 test, about 5 real Carousell requests; owner's home machine only
 .venv/bin/ruff check src tests   # must print "All checks passed!"
 ```
