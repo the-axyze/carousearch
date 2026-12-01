@@ -18,7 +18,7 @@ from carousearch.config import DATABASE_FILE_NAME, DEFAULT_TRACKER_MODEL, Screen
 from carousearch.filters.schema import SearchRequest
 from carousearch.market.facts import fields_key
 from carousearch.market.hashing import search_request_hash
-from carousearch.market.price_ranges import TrackedListing, price_range_report
+from carousearch.market.price_ranges import TrackedListing, excluded_listings, price_range_report
 from carousearch.market.tracker_spec import TrackerSpec
 from carousearch.screening.pipeline import ScreeningServices
 from carousearch.web.app import WebSettings, create_app
@@ -26,9 +26,12 @@ from carousearch.web.price_bars import RangeBar
 from carousearch.web.price_view_models import (
     ACTIONS_OFF_TEXT,
     TITLE_PROBLEM_MESSAGE,
+    CountPart,
     SectionView,
     TrackerActions,
     TrackerPageView,
+    count_parts,
+    excluded_page_view,
     field_heading,
     format_updated,
     job_status,
@@ -62,6 +65,14 @@ SPEC_VALUES: dict[str, Any] = {
     "group_by": ["variant", "expiry"],
 }
 SPEC = TrackerSpec.model_validate(SPEC_VALUES)
+THREE_FIELD_SPEC_VALUES: dict[str, Any] = {
+    **SPEC_VALUES,
+    "name": "sweep-tracker",
+    "title": "Sweep tracker",
+    "fields": [*SPEC_VALUES["fields"], {"name": "item", "type": "str", "hint": "The item stated."}],
+    "group_by": ["item", "variant", "expiry"],
+}
+THREE_FIELD_SPEC = TrackerSpec.model_validate(THREE_FIELD_SPEC_VALUES)
 
 
 class Clock:
@@ -339,7 +350,11 @@ THREE_SECTIONS = [
 def test_section_chips_link_each_section_and_select_the_largest_by_default() -> None:
     view = page_view(SPEC, THREE_SECTIONS)
 
-    assert view.counts == "5 listings · 0 excluded · updated 1 Dec 10:05"
+    assert view.counts == [
+        CountPart("5 listings", ""),
+        CountPart("0 excluded", ""),
+        CountPart("updated 1 Dec 10:05", ""),
+    ]
     assert [(chip.label, chip.count, chip.url, chip.selected) for chip in view.chips] == [
         ("A", 1, "/prices/test-tracker?section=A", False),
         ("A&B", 2, "/prices/test-tracker?section=A%26B", True),  # the first of the two largest
@@ -381,10 +396,10 @@ def test_bar_groups_are_years_with_unknown_last() -> None:
 
     assert section.column == "expiry"
     assert [tick.label for tick in section.ticks] == ["3k", "4k", "5k", "6k", "7k", "8k"]
-    assert [(bar.label, bar.anchor, bar.count) for bar in section.bars] == [
-        ("2029", "group-2029", 3),
-        ("2030", "group-2030", 1),
-        ("unknown", "group-unknown", 1),
+    assert [(bar.label, bar.href, bar.count) for bar in section.bars] == [
+        ("2029", "#group-2029", 3),
+        ("2030", "#group-2030", 1),
+        ("unknown", "#group-unknown", 1),
     ]
     first_bar = section.bars[0]
     assert (first_bar.range, first_bar.median) == ("S$4,000 to S$8,000", "S$6,000")
@@ -433,10 +448,97 @@ def test_one_field_grouping_has_one_all_bar_and_posts_without_a_month() -> None:
     section = shown_view(spec, [tracked("1", 100.0), tracked("2", 200.0)])
 
     assert section.column == ""
-    assert [(bar.label, bar.anchor, bar.count, bar.range) for bar in section.bars] == [
-        ("all", "group-all", 2, "S$100 to S$200")
+    assert [(bar.label, bar.href, bar.count, bar.range) for bar in section.bars] == [
+        ("all", "#group-all", 2, "S$100 to S$200")
     ]
     assert [(post.anchor, post.when, post.months) for post in section.posts] == [("group-all", "", ""), ("", "", "")]
+
+
+def test_the_excluded_part_links_only_when_listings_were_excluded() -> None:
+    with_excluded = price_range_report(SPEC, [tracked("1", 100.0), tracked("2", 200.0, kind="part")], NOW)
+    without = price_range_report(SPEC, [tracked("1", 100.0)], NOW)
+
+    assert count_parts(with_excluded, None, "/excluded-page")[1] == CountPart("1 excluded", "/excluded-page")
+    assert count_parts(without, None, "/excluded-page")[1] == CountPart("0 excluded", "")
+
+
+def test_a_three_field_report_gives_the_index_of_its_first_field() -> None:
+    items = [
+        tracked("1", 100.0, item="x"),
+        tracked("2", 200.0, item="X "),
+        tracked("3", 300.0, item="x"),
+        tracked("4", 400.0, item="a&b"),
+        tracked("5", 500.0, item="A&B"),
+        tracked("6", 600.0, item="y"),
+        *[tracked(f"u{number}", 700.0, item=None) for number in range(4)],
+    ]
+
+    view = page_view(THREE_FIELD_SPEC, items)
+
+    assert view.chips == []
+    assert view.counts[1].url == ""
+    section = view.section
+    assert section is not None
+    assert (section.label, section.summary, section.column, section.posts) == ("", "", "item", [])
+    assert [(bar.label, bar.count, bar.href) for bar in section.bars] == [
+        ("X", 3, "/prices/sweep-tracker?group=X"),
+        ("A&B", 2, "/prices/sweep-tracker?group=A%26B"),
+        ("Y", 1, "/prices/sweep-tracker?group=Y"),
+        ("unknown", 4, "/prices/sweep-tracker?group=unknown"),
+    ]
+    assert [tick.label for tick in section.ticks] == ["0", "200", "400", "600", "800"]  # one scale for every bar
+    assert (section.bars[0].bar.left, section.bars[-1].bar.left) == (12.5, 87.5)
+
+
+def test_a_three_field_report_without_listings_has_no_index() -> None:
+    assert page_view(THREE_FIELD_SPEC, []).section is None
+
+
+def test_with_a_group_key_the_chips_and_the_excluded_link_keep_the_group() -> None:
+    items = [*THREE_SECTIONS, tracked("9", 100.0, kind="part")]
+    view = tracker_page_view(price_range_report(SPEC, items, NOW), NOW, None, "A&B")
+
+    assert view.chips[0].url == "/prices/test-tracker?group=A%26B&section=A"
+    assert view.counts[1] == CountPart("1 excluded", "/prices/test-tracker/excluded?group=A%26B")
+
+
+def test_one_far_price_does_not_flatten_the_other_bars() -> None:
+    section = shown_view(
+        SPEC,
+        [
+            tracked("1", 100.0, expiry="2029-01-15"),
+            tracked("2", 200.0, expiry="2029-02-15"),
+            tracked("3", 300.0, expiry="2030-01-15"),
+            tracked("4", 400.0, expiry="2030-02-15"),
+            tracked("5", 999999.0, expiry="2031-01-15"),
+        ],
+    )
+
+    first, second, far = (bar.bar for bar in section.bars)
+    assert first.right < second.left
+    assert far.left == far.right == 100
+    assert section.summary == "5 · S$100 to S$999,999"
+
+
+def test_excluded_page_rows_read_the_keep_value_as_words() -> None:
+    spec = TrackerSpec.model_validate(
+        {
+            **SPEC_VALUES,
+            "fields": [
+                {"name": "kind", "type": "enum", "enum_values": ["whole", "several_units"], "hint": "What it offers."},
+                *SPEC_VALUES["fields"][1:],
+            ],
+        }
+    )
+    items = [tracked("1", 100.0), tracked("2", 250.0, kind="several_units"), tracked("3", None, kind=None)]
+
+    view = excluded_page_view(spec, excluded_listings(spec, items))
+
+    assert view.count == 2
+    assert [(row.reason, row.price, row.title, row.url) for row in view.rows] == [
+        ("several units", "S$250", "Listing 2", "https://www.carousell.sg/p/2/"),
+        ("unknown", "-", "Listing 3", "https://www.carousell.sg/p/3/"),
+    ]
 
 
 # --- Add and Refresh (pure) ---------------------------------------------------------------------------------------

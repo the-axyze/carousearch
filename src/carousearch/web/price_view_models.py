@@ -1,7 +1,9 @@
 """What the /prices templates show: one row per tracker, and one section of a tracker's price ranges at a time, as
-chips, a range bar per bar group (a year of month keys) and the section's posts; plus whether Add and Refresh are
-offered, a tracker job's progress and the title check. Pure: reports and jobs in, frozen dataclasses out. Prices are
-whole dollars; a month key reads "Jan 2029" with the months from now beside it."""
+chips, a range bar per bar group (a year of month keys) and the section's posts; a tracker with three group fields
+shows an index instead, one bar per group of its first field linking to that group's page; the excluded listings;
+plus whether Add and Refresh are offered, a tracker job's progress and the title check. Pure: reports, listings and
+jobs in, frozen dataclasses out. Prices are whole dollars; a month key reads "Jan 2029" with the months from now
+beside it."""
 
 import itertools
 import re
@@ -11,12 +13,28 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
-from carousearch.market.analysis import PriceStats, price_stats
-from carousearch.market.price_ranges import MONTH_KEY, PriceRange, PriceRangeReport, PriceRangeSection, months_until
-from carousearch.market.tracker_spec import spec_name_for
+from carousearch.market.analysis import UNKNOWN_KEY, PriceStats, price_stats
+from carousearch.market.price_ranges import (
+    MONTH_KEY,
+    PriceRange,
+    PriceRangeReport,
+    PriceRangeSection,
+    TrackedListing,
+    has_group_index,
+    months_until,
+)
+from carousearch.market.tracker_spec import TrackerSpec, spec_name_for
 from carousearch.storage import ListingRow
 from carousearch.text_render import SINGAPORE_TIME
-from carousearch.web.price_bars import PriceScale, RangeBar, ScaleTick, price_scale, range_bar, scale_ticks
+from carousearch.web.price_bars import (
+    PriceScale,
+    RangeBar,
+    ScaleTick,
+    fenced_maximum,
+    price_scale,
+    range_bar,
+    scale_ticks,
+)
 from carousearch.web.view_models import ErrorMessage
 
 if TYPE_CHECKING:
@@ -24,6 +42,7 @@ if TYPE_CHECKING:
 
 PRICES_PAGE_URL = "/prices"
 SECTION_PARAMETER = "section"
+GROUP_PARAMETER = "group"
 ALL_ROW_LABEL = "all"  # the one bar of a section when the tracker groups by one field
 
 MAX_TITLE_LENGTH = 60  # TrackerSpec.title's max_length
@@ -69,9 +88,15 @@ class SectionChip:  # a link to one section of the tracker's page
 
 
 @dataclass(frozen=True)
-class BarRow:  # one bar group of the shown section
+class CountPart:  # one part of the counts line
+    text: str  # "38 excluded"
+    url: str  # where it links to; "" for plain text
+
+
+@dataclass(frozen=True)
+class BarRow:  # one bar group of the shown section, or one group of the index
     label: str  # "2029", "unknown", or the second field's value; "all" when the tracker groups by one field
-    anchor: str  # "group-2029": the id of this group's first post
+    href: str  # "#group-2029" (this page's posts of the group) or a group's page
     count: int
     bar: RangeBar
     range: str  # "S$5,800 to S$9,288"; "S$6,000" when lowest and highest are equal
@@ -89,7 +114,7 @@ class PostRow:  # one listing of the shown section
 
 
 @dataclass(frozen=True)
-class SectionView:  # the one section the page shows
+class SectionView:  # the one section the page shows, or the index (no label, summary or posts)
     label: str
     summary: str  # "54 · S$3,500 to S$9,888"
     column: str  # the second group_by field's name, as words; "" when the tracker groups by one field
@@ -101,9 +126,23 @@ class SectionView:  # the one section the page shows
 @dataclass(frozen=True)
 class TrackerPageView:
     title: str
-    counts: str  # "114 listings · 16 excluded · updated 1 Dec 10:05"
-    chips: list[SectionChip]  # empty when the report has fewer than two sections
+    counts: list[CountPart]  # "114 listings", "16 excluded", "updated 1 Dec 10:05"
+    chips: list[SectionChip]  # empty when the report has fewer than two sections, and on the index
     section: SectionView | None  # None when the report has no section
+
+
+@dataclass(frozen=True)
+class ExcludedRow:  # one listing the keep rule set aside
+    reason: str  # the keep field's value as words ("several units"); "unknown" for none
+    price: str
+    title: str
+    url: str
+
+
+@dataclass(frozen=True)
+class ExcludedPageView:
+    count: int
+    rows: list[ExcludedRow]
 
 
 @dataclass(frozen=True)
@@ -123,15 +162,36 @@ def tracker_row(report: PriceRangeReport, updated_at: datetime | None) -> Tracke
     )
 
 
-def tracker_page_view(report: PriceRangeReport, updated_at: datetime | None, section_key: str | None) -> TrackerPageView:
+def tracker_page_view(
+    report: PriceRangeReport, updated_at: datetime | None, section_key: str | None, group_key: str | None = None
+) -> TrackerPageView:
+    """The index for a report with three group fields; otherwise one section, its chips keeping `group_key`."""
+    counts = count_parts(report, updated_at, excluded_url(report.spec.name, group_key))
+    if has_group_index(report.spec):
+        index = index_section_view(report) if report.sections else None
+        return TrackerPageView(title=report.spec.title, counts=counts, chips=[], section=index)
     column = field_heading(report.spec.group_by[1]) if len(report.spec.group_by) > 1 else ""
     shown = shown_section(report.sections, section_key)
     return TrackerPageView(
         title=report.spec.title,
-        counts=counts_line(report, updated_at),
-        chips=section_chips(report, shown),
+        counts=counts,
+        chips=section_chips(report, shown, group_key),
         section=None if shown is None else section_view(shown, column, report.computed_at),
     )
+
+
+def index_section_view(report: PriceRangeReport) -> SectionView:
+    """One bar per group of the first field, largest first and "unknown" last, each linking to its group's page; all
+    on one scale."""
+    sections = sorted(report.sections, key=lambda section: (section.key == UNKNOWN_KEY, -section.stats.count))
+    stats = price_stats([row.price for section in sections for row in section.listings if row.price is not None])
+    scale = price_scale(stats.minimum, fenced_maximum(stats))
+    bars = [
+        bar_row(month_label(section.key), group_url(report.spec.name, section.key), section.stats, scale)
+        for section in sections
+    ]
+    column = field_heading(report.spec.group_by[0])
+    return SectionView(label="", summary="", column=column, ticks=scale_ticks(scale), bars=bars, posts=[])
 
 
 def shown_section(sections: Sequence[PriceRangeSection], section_key: str | None) -> PriceRangeSection | None:
@@ -142,42 +202,68 @@ def shown_section(sections: Sequence[PriceRangeSection], section_key: str | None
     return max(sections, key=lambda section: section.stats.count, default=None)
 
 
-def section_chips(report: PriceRangeReport, shown: PriceRangeSection | None) -> list[SectionChip]:
+def section_chips(
+    report: PriceRangeReport, shown: PriceRangeSection | None, group_key: str | None = None
+) -> list[SectionChip]:
     if len(report.sections) < 2:
         return []
-    page_url = f"{PRICES_PAGE_URL}/{report.spec.name}"
     return [
         SectionChip(
             label=month_label(section.key),
             count=section.stats.count,
-            url=f"{page_url}?{urlencode({SECTION_PARAMETER: section.key})}",
+            url=chip_url(report.spec.name, section.key, group_key),
             selected=section is shown,
         )
         for section in report.sections
     ]
 
 
-def counts_line(report: PriceRangeReport, updated_at: datetime | None) -> str:
-    parts = [f"{report.kept_count} listings", f"{report.excluded_count} excluded"]
+def chip_url(name: str, section_key: str, group_key: str | None) -> str:
+    """"/prices/<name>?section=<key>", with the group first when there is one."""
+    parameters = {SECTION_PARAMETER: section_key}
+    if group_key is not None:
+        parameters = {GROUP_PARAMETER: group_key, **parameters}
+    return f"{tracker_url(name)}?{urlencode(parameters)}"
+
+
+def count_parts(report: PriceRangeReport, updated_at: datetime | None, excluded_page_url: str) -> list[CountPart]:
+    """The counts line's parts; "N excluded" links to the excluded page when N is above 0."""
+    excluded_link = excluded_page_url if report.excluded_count else ""
+    parts = [
+        CountPart(f"{report.kept_count} listings", ""),
+        CountPart(f"{report.excluded_count} excluded", excluded_link),
+    ]
     if report.unread_count:
-        parts.append(f"{report.unread_count} not read yet")
+        parts.append(CountPart(f"{report.unread_count} not read yet", ""))
     if report.unpriced_count:
-        parts.append(f"{report.unpriced_count} without a price")
+        parts.append(CountPart(f"{report.unpriced_count} without a price", ""))
     if updated_at is not None:
-        parts.append(f"updated {format_updated(updated_at)}")
-    return " · ".join(parts)
+        parts.append(CountPart(f"updated {format_updated(updated_at)}", ""))
+    return parts
+
+
+def excluded_url(name: str, group_key: str | None) -> str:
+    """"/prices/<name>/excluded", with "?group=<key>" when a group is given."""
+    page_url = f"{tracker_url(name)}/excluded"
+    if group_key is None:
+        return page_url
+    return f"{page_url}?{urlencode({GROUP_PARAMETER: group_key})}"
+
+
+def group_url(name: str, group_key: str) -> str:
+    return f"{tracker_url(name)}?{urlencode({GROUP_PARAMETER: group_key})}"
 
 
 def section_view(section: PriceRangeSection, column: str, now: datetime) -> SectionView:
     stats = section.stats
-    scale = price_scale(stats.minimum, stats.maximum)
+    scale = price_scale(stats.minimum, fenced_maximum(stats))
     groups = bar_groups(section)
     return SectionView(
         label=month_label(section.key),
         summary=f"{stats.count} · {whole_dollars(stats.minimum)} to {whole_dollars(stats.maximum)}",
         column=column,
         ticks=scale_ticks(scale),
-        bars=[bar_row(group, scale) for group in groups],
+        bars=[bar_row(group.key, f"#{group_anchor(group.key)}", group.stats, scale) for group in groups],
         posts=[post for group in groups for post in group_posts(group, now)],
     )
 
@@ -206,16 +292,15 @@ def group_anchor(key: str) -> str:
     return re.sub(r"[^A-Za-z0-9-]", "-", f"group-{key}")
 
 
-def bar_row(group: BarGroup, scale: PriceScale) -> BarRow:
-    stats = group.stats
+def bar_row(label: str, href: str, stats: PriceStats, scale: PriceScale) -> BarRow:
     bar = range_bar(stats, scale)
     if stats.minimum == stats.maximum:
         price_range = whole_dollars(stats.minimum)
     else:
         price_range = f"{whole_dollars(stats.minimum)} to {whole_dollars(stats.maximum)}"
     return BarRow(
-        label=group.key,
-        anchor=group_anchor(group.key),
+        label=label,
+        href=href,
         count=stats.count,
         bar=bar,
         range=price_range,
@@ -242,6 +327,22 @@ def post_row(range_key: str, row: ListingRow, anchor: str, now: datetime) -> Pos
         price=whole_dollars(row.price),
         title=row.title,
         url=row.listing_url,
+    )
+
+
+def excluded_page_view(spec: TrackerSpec, excluded: Sequence[TrackedListing]) -> ExcludedPageView:
+    """One row per listing, in the order given, with the keep field's value that set it aside."""
+    keep_field = spec.keep.field if spec.keep is not None else ""
+    return ExcludedPageView(count=len(excluded), rows=[excluded_row(keep_field, item) for item in excluded])
+
+
+def excluded_row(keep_field: str, item: TrackedListing) -> ExcludedRow:
+    value = (item.facts or {}).get(keep_field)
+    return ExcludedRow(
+        reason=UNKNOWN_KEY if value is None else field_heading(str(value)),
+        price=whole_dollars(item.row.price),
+        title=item.row.title,
+        url=item.row.listing_url,
     )
 
 
