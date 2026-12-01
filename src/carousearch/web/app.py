@@ -68,6 +68,7 @@ def create_app(settings: WebSettings, services_factory: ServicesFactory | None =
         finally:
             await services.prompt_runs.stop()  # an Ask run in flight must not outlive the client it uses
             await services.outreach_batches.stop()  # a batch stops at its next wait; the rest stay approved
+            await services.tracker_jobs.stop()  # a tracker job stops before its next listing page
             services.close()
 
     app = FastAPI(title="Carousearch", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

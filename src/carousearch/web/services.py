@@ -2,7 +2,8 @@
 
 Everything here is synchronous. Routes run it in a worker thread, one call at a time (`WebServices.turn`),
 because the Carousell client, its rate limiter and the SQLite connection must not be used by two threads at once.
-An Ask run (web/prompt_runs.py) holds the same turn for its whole run.
+An Ask run (web/prompt_runs.py) and a tracker job (web/tracker_jobs.py) hold the same turn for
+their whole run.
 """
 
 import asyncio
@@ -23,6 +24,7 @@ from carousearch.screening.models import ScreenedListing
 from carousearch.screening.pipeline import ScreeningServices, screen_listings
 from carousearch.web.outreach_runs import OutreachBatchRegistry
 from carousearch.web.prompt_runs import PromptRunRegistry
+from carousearch.web.tracker_jobs import TrackerJobRegistry
 from carousearch.web.view_models import ScreenedPage
 
 if TYPE_CHECKING:  # Pydantic AI is imported only when an Ask run starts (web/prompt_runs.py)
@@ -117,6 +119,7 @@ class WebServices:
     public_demo: bool = False  # WEB_PUBLIC_DEMO / --public: the pages say messages are not sent
     data_dir: Path | None = None  # the data folder the /prices pages read; None: no trackers and no database
     tracker_model: str = DEFAULT_TRACKER_MODEL  # TRACKER_MODEL: the stored facts are keyed by it
+    tracker_jobs: TrackerJobRegistry = field(default_factory=TrackerJobRegistry)  # /prices' Add and Refresh
 
 
 def search_and_screen(request: SearchRequest, services: WebServices) -> ScreenedPage:
