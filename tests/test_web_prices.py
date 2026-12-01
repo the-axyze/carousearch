@@ -237,6 +237,7 @@ def test_a_three_field_tracker_shows_one_bar_per_item_linking_to_its_page(tmp_pa
     assert "prices-back" not in page
     assert '<a href="/prices/sweep-tracker/excluded">1 excluded</a>' in page
     assert "prices-chip" not in page
+    assert '<div class="prices-bars prices-bars-wide">' in page
     assert page.count('<div class="prices-bar-row') == 3  # the head, X and Y
     assert '<span class="prices-bar-label">item</span>' in page
     assert '<a class="prices-bar-label" href="/prices/sweep-tracker?group=X">X</a>' in page
@@ -255,6 +256,7 @@ def test_a_group_parameter_shows_that_items_page(tmp_path: Path) -> None:
         page = client.get("/prices/sweep-tracker", params={"group": "X"}).text
 
     assert '<p class="prices-back"><a href="/prices/sweep-tracker">‹ Sweep tracker</a></p>' in page
+    assert "prices-bars-wide" not in page
     assert '<h2 class="prices-heading">Sweep tracker · X</h2>' in page
     assert '2 listings · <a href="/prices/sweep-tracker/excluded?group=X">1 excluded</a>' in page
     assert '<a class="prices-chip is-selected" href="/prices/sweep-tracker?group=X&amp;section=A"' in page
@@ -286,6 +288,7 @@ def test_a_two_field_tracker_ignores_the_group_parameter(tmp_path: Path) -> None
 
     assert '<h2 class="prices-heading">Test tracker</h2>' in page
     assert "prices-back" not in page
+    assert '<div class="prices-bars">' in page
     assert '<a class="prices-chip is-selected" href="/prices/test-tracker?section=A" aria-current="true">' in page
     assert '<a href="/prices/test-tracker/excluded">1 excluded</a>' in page
 

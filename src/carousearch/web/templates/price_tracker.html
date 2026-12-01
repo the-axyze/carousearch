@@ -39,7 +39,7 @@
     {%- if section.label %}
     <h3 class="prices-section-heading">{{ section.label }} <span class="muted">{{ section.summary }}</span></h3>
     {%- endif %}
-    <div class="prices-bars">
+    <div class="prices-bars{% if not section.label %} prices-bars-wide{% endif %}">
       <div class="prices-bar-row prices-bar-head">
         <span class="prices-bar-label">{{ section.column }}</span><span class="prices-bar-count">n</span>
         <svg class="prices-bar-track" width="100%" height="16" aria-hidden="true">

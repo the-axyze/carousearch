@@ -479,6 +479,7 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 .prices-chip.is-selected { background: var(--accent-soft); border-color: var(--accent-border); }
 .prices-bars { font-size: 13.5px; font-variant-numeric: tabular-nums; margin-bottom: 28px; }
 .prices-bar-row { display: grid; grid-template-columns: 5.5rem 2.5rem minmax(0, 1fr) 12rem 5.5rem; gap: 10px; align-items: center; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+.prices-bars-wide .prices-bar-row { grid-template-columns: 19rem 2.5rem minmax(0, 1fr) 12rem 5.5rem; }  /* the index: long group labels */
 .prices-bar-head { color: var(--muted); font-weight: 600; }
 .prices-bar-track { display: block; overflow: visible; }
 .prices-bar-tick { fill: var(--muted); font-size: 11px; font-weight: 400; }
