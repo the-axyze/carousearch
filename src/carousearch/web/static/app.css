@@ -478,7 +478,7 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 .prices-group[open] > summary { background: var(--accent-soft); }
 .prices-listings { margin: 0; padding: 6px 8px 10px 24px; border-bottom: 1px solid var(--border); }
 .prices-listings li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
-.prices-money { white-space: nowrap; }
+.prices-money, .prices-months { white-space: nowrap; }
 
 /* --- narrow screens --- */
 
@@ -556,6 +556,7 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
   .prices-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.5fr) repeat(3, minmax(0, 1fr)); gap: 4px; padding: 10px 4px; }
   .prices-listings { padding-left: 12px; }
   .site-links a { display: inline-flex; align-items: center; min-height: 44px; }
+  .prices-months { display: block; }  /* the months left sit whole on their own line under the month */
 }
 
 @media (prefers-reduced-motion: reduce) {

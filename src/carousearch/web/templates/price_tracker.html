@@ -19,7 +19,7 @@
       {%- for row in section.rows %}
       <details class="prices-group">
         <summary class="prices-row">
-          <span>{{ row.label }}{% if row.months %} <span class="muted">{{ row.months }}</span>{% endif %}</span>
+          <span>{{ row.label }}{% if row.months %} <span class="muted prices-months">{{ row.months }}</span>{% endif %}</span>
           <span>{{ row.count }}</span><span>{{ row.low }}</span>
           <span>{{ row.median }}</span><span>{{ row.high }}</span>
         </summary>

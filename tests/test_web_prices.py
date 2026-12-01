@@ -136,7 +136,7 @@ def test_the_report_page_shows_sections_rows_and_listings(tmp_path: Path) -> Non
     assert response.status_code == 200
     assert "<h2 class=\"prices-heading\">Test tracker</h2>" in page
     assert "3 listings · 1 excluded · 1 not read yet · updated 1 Dec 09:05" in page
-    assert "Jan 2029 <span class=\"muted\">25 mo</span>" in page
+    assert "Jan 2029 <span class=\"muted prices-months\">25 mo</span>" in page
     assert "unknown" in page
     assert ">expiry<" in page
     assert '<a href="https://www.carousell.sg/p/' in page
