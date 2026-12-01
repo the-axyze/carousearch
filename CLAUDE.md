@@ -78,7 +78,7 @@ On the owner's machine the bot and web app run under `nohup` (commands in docs/N
 ## Tests and checks
 
 ```bash
-.venv/bin/pytest                 # offline; 1397 passed, 1 deselected at 2026-12-01
+.venv/bin/pytest                 # offline; 1424 passed, 1 deselected at 2026-12-01
 .venv/bin/pytest -m live         # 1 test, about 5 real Carousell requests; owner's home machine only
 .venv/bin/ruff check src tests   # must print "All checks passed!"
 ```
