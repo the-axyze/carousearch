@@ -22,6 +22,7 @@ from carousearch.screening.price_resolver import NoopPriceResolver, build_price_
 from carousearch.screening.store import SqliteScreeningStore
 from carousearch.web.access import BasicAuthGate
 from carousearch.web.outreach_routes import router as outreach_router
+from carousearch.web.price_routes import router as price_router
 from carousearch.web.routes import RequestAbandoned, router
 from carousearch.web.services import WebServices
 
@@ -65,6 +66,7 @@ def create_app(settings: WebSettings, services_factory: ServicesFactory | None =
     app = FastAPI(title="Carousearch", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(router)
     app.include_router(outreach_router)
+    app.include_router(price_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.add_exception_handler(RequestAbandoned, answer_no_one)
     if settings.access.password:
@@ -110,6 +112,7 @@ def build_web_services(settings: WebSettings, carousell_client: CarousellClient)
         outreach=outreach,
         outreach_missing_key=settings.outreach.missing_key_variable(),
         public_demo=settings.access.public_demo,
+        data_dir=settings.data_dir,
     )
 
 

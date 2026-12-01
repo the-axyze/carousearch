@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page">
+  <header class="site-header"><h1 class="brand"><a href="/">Carousearch</a></h1>
+    <nav class="site-links"><a href="/prices">Prices</a></nav></header>
+  {%- if error %}
+  {% include "partials/error.html" %}
+  {%- else %}
+  <h2 class="prices-heading">{{ view.title }}</h2>
+  <p class="muted prices-counts">{{ view.counts }}</p>
+  {%- for section in view.sections %}
+  <section class="prices-section">
+    <h3 class="prices-section-heading">{{ section.label }} <span class="muted">{{ section.summary }}</span></h3>
+    <div class="prices-table">
+      <div class="prices-row prices-head">
+        <span>{{ section.column }}</span><span>n</span>
+        <span>Low</span><span>Median</span><span>High</span>
+      </div>
+      {%- for row in section.rows %}
+      <details class="prices-group">
+        <summary class="prices-row">
+          <span>{{ row.label }}{% if row.months %} <span class="muted">{{ row.months }}</span>{% endif %}</span>
+          <span>{{ row.count }}</span><span>{{ row.low }}</span>
+          <span>{{ row.median }}</span><span>{{ row.high }}</span>
+        </summary>
+        <ul class="prices-listings">
+          {%- for listing in row.listings %}
+          <li><a href="{{ listing.url }}" target="_blank" rel="noopener noreferrer">{{ listing.title }}</a>
+            <span class="prices-money">{{ listing.price }}</span></li>
+          {%- endfor %}
+        </ul>
+      </details>
+      {%- endfor %}
+    </div>
+  </section>
+  {%- endfor %}
+  {%- endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,251 @@
+"""The /prices pages through FastAPI's TestClient, over a temporary data folder holding a seeded database and one
+tracker spec; and their pure view models. No network, no model calls."""
+
+import asyncio
+import json
+import threading
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from carousearch import storage
+from carousearch.agent.settings import AgentSettings
+from carousearch.carousell.parse import parse_search_response
+from carousearch.config import DATABASE_FILE_NAME, ScreeningSettings
+from carousearch.filters.schema import SearchRequest
+from carousearch.market.facts import fields_key
+from carousearch.market.hashing import search_request_hash
+from carousearch.market.price_ranges import TrackedListing, price_range_report
+from carousearch.market.tracker_spec import TrackerSpec
+from carousearch.screening.pipeline import ScreeningServices
+from carousearch.storage import ListingRow
+from carousearch.web.app import WebSettings, create_app
+from carousearch.web.price_view_models import format_updated, month_label, tracker_page_view, whole_dollars
+from carousearch.web.services import WebServices
+
+from fixture_files import load_json_fixture
+
+NOW = datetime(2026, 12, 1, 2, 5, tzinfo=UTC)  # 10:05 in Singapore
+HARVESTED_AT = NOW - timedelta(hours=1)  # 09:05 in Singapore
+
+SPEC_VALUES: dict[str, Any] = {
+    "name": "test-tracker",
+    "title": "Test tracker",
+    "searches": [{"query": "test item"}],
+    "fields": [
+        {"name": "kind", "type": "enum", "enum_values": ["whole", "part"], "hint": "What the post offers."},
+        {"name": "variant", "type": "enum", "enum_values": ["A", "B"], "hint": "The variant stated."},
+        {"name": "expiry", "type": "date", "hint": "The expiry date stated."},
+    ],
+    "keep": {"field": "kind", "values": ["whole"]},
+    "group_by": ["variant", "expiry"],
+}
+SPEC = TrackerSpec.model_validate(SPEC_VALUES)
+
+
+class Clock:
+    def __call__(self) -> datetime:
+        return NOW
+
+
+class RecordingCarousell:
+    """Records every call; the price pages must make none."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def search(self, request):
+        self.calls.append("search")
+        raise AssertionError("the price pages never search")
+
+    def get_listing(self, listing_id):
+        self.calls.append("get_listing")
+        raise AssertionError("the price pages never fetch details")
+
+
+def seed_data_folder(data_dir: Path) -> list[str]:
+    """One tracker spec, a finished harvest of its search, and facts for four of its five listings."""
+    (data_dir / "trackers").mkdir(parents=True)
+    (data_dir / "trackers" / "test-tracker.json").write_text(json.dumps(SPEC_VALUES), encoding="utf-8")
+    listings = parse_search_response(load_json_fixture("search_price_condition.json")).listings
+    listings = [listing.model_copy(update={"title": f"Listing {index}"}) for index, listing in enumerate(listings)]
+    listing_ids = [listing.id for listing in listings]
+    request = SearchRequest(query="test item").model_copy(update={"page_size": SPEC.limits.page_size})
+    with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
+        storage.upsert_listings(connection, listings, HARVESTED_AT)
+        run_id = storage.create_harvest_run(connection, request, search_request_hash(request), HARVESTED_AT)
+        storage.add_run_listings(connection, run_id, listing_ids, 0)
+        storage.finish_harvest_run(connection, run_id, HARVESTED_AT, 1, len(listing_ids), "no_more_pages")
+        key = fields_key(SPEC.fields, AgentSettings().worker_model)
+        facts = [
+            {"kind": "whole", "variant": "A", "expiry": "2029-01-15"},
+            {"kind": "whole", "variant": "A", "expiry": "2029-01-20"},
+            {"kind": "whole", "variant": "B", "expiry": None},
+            {"kind": "part", "variant": "A", "expiry": None},
+        ]
+        for listing_id, listing_facts in zip(listing_ids, facts, strict=False):
+            storage.save_listing_facts(connection, key, listing_id, listing_facts, HARVESTED_AT)
+    return listing_ids
+
+
+def build_services(data_dir: Path | None) -> tuple[WebServices, RecordingCarousell]:
+    carousell = RecordingCarousell()
+    screening = ScreeningServices(client=carousell, store=None, resolver=None, clock=Clock())
+    services = WebServices(carousell=carousell, screening=screening, price_lookup_enabled=False, data_dir=data_dir)
+    return services, carousell
+
+
+def open_client(services: WebServices) -> TestClient:
+    settings = WebSettings(data_dir=Path("unused"), screening=ScreeningSettings())
+    return TestClient(create_app(settings, services_factory=lambda: services))
+
+
+# --- the pages ----------------------------------------------------------------------------------------------------
+
+
+def test_the_list_page_shows_each_tracker(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)
+    services, carousell = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices")
+
+    assert response.status_code == 200
+    assert '<a href="/prices/test-tracker">Test tracker</a>' in response.text
+    assert '<td class="prices-number">3</td>' in response.text
+    assert "1 Dec 09:05" in response.text
+    assert carousell.calls == []
+
+
+def test_the_report_page_shows_sections_rows_and_listings(tmp_path: Path) -> None:
+    listing_ids = seed_data_folder(tmp_path)
+    services, carousell = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices/test-tracker")
+
+    page = response.text
+    assert response.status_code == 200
+    assert "<h2 class=\"prices-heading\">Test tracker</h2>" in page
+    assert "3 listings · 1 excluded · 1 not read yet · updated 1 Dec 09:05" in page
+    assert "Jan 2029 <span class=\"muted\">25 mo</span>" in page
+    assert "unknown" in page
+    assert ">expiry<" in page
+    assert '<a href="https://www.carousell.sg/p/' in page
+    assert f'{listing_ids[0]}/" target="_blank"' in page
+    assert "S$579" in page
+    assert carousell.calls == []
+
+
+def test_an_unknown_tracker_name_is_404(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices/no-such-tracker")
+
+    assert response.status_code == 404
+    assert "No price tracker has that name." in response.text
+
+
+def test_an_empty_trackers_folder_gives_an_empty_list(tmp_path: Path) -> None:
+    (tmp_path / "trackers").mkdir()
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices")
+
+    assert response.status_code == 200
+    assert "No price trackers yet." in response.text
+
+
+def test_without_a_data_folder_the_list_is_empty_and_a_name_is_404() -> None:
+    services, _ = build_services(None)
+
+    with open_client(services) as client:
+        assert "No price trackers yet." in client.get("/prices").text
+        assert client.get("/prices/test-tracker").status_code == 404
+
+
+def test_a_failing_loader_shows_a_calm_message(tmp_path: Path) -> None:
+    (tmp_path / "trackers").mkdir()
+    (tmp_path / "trackers" / "test-tracker.json").write_text(json.dumps(SPEC_VALUES), encoding="utf-8")
+    (tmp_path / DATABASE_FILE_NAME).mkdir()  # a folder where the database file should be: opening it fails
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices/test-tracker")
+
+    assert response.status_code == 500
+    assert "Something went wrong" in response.text
+    assert "Traceback" not in response.text
+
+
+def test_a_price_page_is_answered_while_the_turn_is_held(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)
+    services, _ = build_services(tmp_path)
+    asyncio.run(services.turn.acquire())  # as an Ask run holds it
+    responses: list[int] = []
+
+    with open_client(services) as client:
+        request_thread = threading.Thread(target=lambda: responses.append(client.get("/prices").status_code))
+        request_thread.start()
+        request_thread.join(timeout=10)
+
+    assert services.turn.locked()
+    assert responses == [200]
+
+
+# --- view models (pure) -------------------------------------------------------------------------------------------
+
+
+def test_month_label() -> None:
+    assert month_label("2029-01") == "Jan 2029"
+    assert month_label("unknown") == "unknown"
+    assert month_label("A") == "A"
+
+
+def test_format_updated_is_singapore_time() -> None:
+    assert format_updated(NOW) == "1 Dec 10:05"
+    assert format_updated(None) == "-"
+
+
+def test_whole_dollars() -> None:
+    assert whole_dollars(4250.4) == "S$4,250"
+    assert whole_dollars(None) == "-"
+
+
+def make_tracked(expiry: str | None) -> TrackedListing:
+    row = ListingRow(
+        listing_id="1", title="Listing 1", price=100.0, currency="SGD", price_display="S$100", condition=None,
+        condition_label=None, like_count=0, seller_username=None, seller_id=None, thumbnail_url=None,
+        listing_url="https://www.carousell.sg/p/1/", posted_or_bumped_at=None, posted_or_bumped_kind=None,
+        content_hash="hash", first_seen_at=NOW, last_seen_at=NOW, last_changed_at=NOW,
+    )
+    return TrackedListing(row, {"kind": "whole", "variant": "A", "expiry": expiry})
+
+
+def test_two_field_grouping_has_a_row_per_range_with_months() -> None:
+    report = price_range_report(SPEC, [make_tracked("2027-02-01")], NOW)
+
+    view = tracker_page_view(report, NOW)
+
+    assert view.counts == "1 listings · 0 excluded · updated 1 Dec 10:05"
+    section = view.sections[0]
+    assert (section.label, section.summary, section.column) == ("A", "1 · S$100 to S$100", "expiry")
+    first_row = section.rows[0]
+    assert (first_row.label, first_row.months, first_row.count, first_row.median) == ("Feb 2027", "2 mo", 1, "S$100")
+    assert first_row.listings[0].url == "https://www.carousell.sg/p/1/"
+
+
+def test_one_field_grouping_has_one_all_row_per_section() -> None:
+    spec = TrackerSpec.model_validate({**SPEC_VALUES, "group_by": ["variant"]})
+
+    section = tracker_page_view(price_range_report(spec, [make_tracked(None)], NOW), None).sections[0]
+
+    assert section.column == ""
+    assert [row.label for row in section.rows] == ["all"]
+    assert section.rows[0].months == ""

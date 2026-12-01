@@ -114,6 +114,7 @@ class WebServices:
     outreach_missing_key: str | None = None  # the variable the drafting model needs and lacks, if any
     outreach_batches: OutreachBatchRegistry = field(default_factory=OutreachBatchRegistry)
     public_demo: bool = False  # WEB_PUBLIC_DEMO / --public: the pages say messages are not sent
+    data_dir: Path | None = None  # the data folder the /prices pages read; None: no trackers and no database
 
 
 def search_and_screen(request: SearchRequest, services: WebServices) -> ScreenedPage:

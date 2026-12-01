@@ -24,6 +24,7 @@ from carousearch.market.hashing import search_request_hash
 from carousearch.market.price_ranges import TrackedListing
 from carousearch.market.tracker_spec import TrackerSpec
 from carousearch.screening.store import DEFAULT_DETAIL_MAX_AGE
+from carousearch.storage import HarvestRun
 
 logger = logging.getLogger(__name__)
 
@@ -165,11 +166,19 @@ def load_tracked_listings(connection: sqlite3.Connection, spec: TrackerSpec, fie
     """The listings of each search's latest finished harvest, each with its stored facts or None. No Carousell
     request, no model call."""
     listing_ids: dict[str, None] = {}  # insertion-ordered set
+    for run in latest_tracker_runs(connection, spec):
+        listing_ids.update(dict.fromkeys(storage.load_run_listing_ids(connection, run.id)))
+    rows = storage.load_listing_rows(connection, list(listing_ids))
+    facts = storage.load_listing_facts(connection, fields_key, list(listing_ids))
+    return [TrackedListing(row, facts[row.listing_id].facts if row.listing_id in facts else None) for row in rows]
+
+
+def latest_tracker_runs(connection: sqlite3.Connection, spec: TrackerSpec) -> list[HarvestRun]:
+    """The latest finished harvest of each search that has one, found by the request as `harvest` normalises it."""
+    runs: list[HarvestRun] = []
     for request in spec.searches:
         normalised = request.model_copy(update={"page_cursor": None, "page_size": spec.limits.page_size})
         run = storage.find_latest_finished_run(connection, search_request_hash(normalised))
         if run is not None:
-            listing_ids.update(dict.fromkeys(storage.load_run_listing_ids(connection, run.id)))
-    rows = storage.load_listing_rows(connection, list(listing_ids))
-    facts = storage.load_listing_facts(connection, fields_key, list(listing_ids))
-    return [TrackedListing(row, facts[row.listing_id].facts if row.listing_id in facts else None) for row in rows]
+            runs.append(run)
+    return runs

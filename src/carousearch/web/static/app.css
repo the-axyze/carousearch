@@ -457,6 +457,29 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 .outreach-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .outreach-check-text { display: none; }  /* the column heading says it on wide screens; phones show it (below) */
 
+/* --- prices --- */
+
+/* The /prices pages: the tracker list, and per section a five-column grid whose rows open to their listings. */
+.site-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.site-links { font-size: 13.5px; }
+.prices-heading { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+.prices-counts { margin-bottom: 20px; font-size: 13.5px; }
+.prices-list { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.prices-list th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.prices-list td { padding: 8px; border-bottom: 1px solid var(--border); }
+.prices-number, .prices-when { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.prices-section { margin-top: 24px; }
+.prices-section-heading { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.prices-table { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.prices-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 0.6fr) repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px; border-bottom: 1px solid var(--border); }
+.prices-head { color: var(--muted); font-weight: 600; }
+.prices-group > summary { cursor: pointer; list-style: none; }
+.prices-group > summary::-webkit-details-marker { display: none; }
+.prices-group[open] > summary { background: var(--accent-soft); }
+.prices-listings { margin: 0; padding: 6px 8px 10px 24px; border-bottom: 1px solid var(--border); }
+.prices-listings li { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.prices-money { white-space: nowrap; }
+
 /* --- narrow screens --- */
 
 @media (max-width: 760px) {
@@ -525,6 +548,14 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
   .outreach-table td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); }
   .outreach-check-text { display: inline; }
   .outreach-body { min-width: 0; }
+}
+
+@media (max-width: 640px) {
+  /* Phones: the price grids keep five columns in the screen's width, with a smaller first column. */
+  .prices-table { font-size: 13px; }
+  .prices-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.5fr) repeat(3, minmax(0, 1fr)); gap: 4px; padding: 10px 4px; }
+  .prices-listings { padding-left: 12px; }
+  .site-links a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
