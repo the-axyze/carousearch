@@ -25,7 +25,7 @@ from carousearch.config import DATABASE_FILE_NAME
 from carousearch.market.facts import fields_key
 from carousearch.market.price_ranges import PriceRangeReport, price_range_report
 from carousearch.market.tracker import latest_tracker_runs, load_tracked_listings
-from carousearch.market.tracker_spec import TRACKERS_DIR_NAME, TrackerSpec, list_tracker_specs
+from carousearch.market.tracker_spec import TRACKERS_DIR_NAME, TrackerSpec, find_tracker_spec, list_tracker_specs
 from carousearch.web.price_view_models import UNKNOWN_TRACKER_MESSAGE, tracker_page_view, tracker_row
 from carousearch.web.routes import TEMPLATES, Services
 from carousearch.web.view_models import GENERIC_ERROR_MESSAGE, ErrorMessage
@@ -101,7 +101,7 @@ def load_tracker_summaries(data_dir: Path, model_name: str, now: datetime) -> li
 
 def load_tracker_report(data_dir: Path, name: str, model_name: str, now: datetime) -> LoadedTracker | None:
     """The report of the tracker whose spec has this name, or None when there is none."""
-    spec = next((spec for spec in list_tracker_specs(data_dir / TRACKERS_DIR_NAME) if spec.name == name), None)
+    spec = find_tracker_spec(data_dir / TRACKERS_DIR_NAME, name)
     if spec is None:
         return None
     with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:

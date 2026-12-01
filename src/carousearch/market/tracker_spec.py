@@ -1,10 +1,12 @@
 """A tracker spec: the searches to harvest for one tracked item, the fields to read from each listing, which listings
 to keep and how to group them. One JSON file per tracker, in <data dir>/trackers/.
 
-The model and its validators are pure. `load_tracker_spec` and `list_tracker_specs` read files.
+The model, its validators and `spec_name_for` are pure. `load_tracker_spec`, `list_tracker_specs`, `find_tracker_spec`
+and `save_tracker_spec` do file I/O.
 """
 
 import logging
+import re
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -16,6 +18,8 @@ from carousearch.market.limits import HarvestLimits
 logger = logging.getLogger(__name__)
 
 TRACKERS_DIR_NAME = "trackers"  # inside the data folder
+NON_NAME_CHARACTERS = re.compile(r"[^a-z0-9]+")
+MAX_NAME_LENGTH = 40  # TrackerSpec.name's pattern
 
 
 class KeepRule(BaseModel):
@@ -94,3 +98,28 @@ def list_tracker_specs(directory: Path) -> list[TrackerSpec]:
             continue
         specs.append(spec)
     return sorted(specs, key=lambda spec: spec.name)
+
+
+def find_tracker_spec(directory: Path, name: str) -> TrackerSpec | None:
+    """The valid spec with this name in the folder, or None."""
+    return next((spec for spec in list_tracker_specs(directory) if spec.name == name), None)
+
+
+def save_tracker_spec(directory: Path, spec: TrackerSpec) -> Path:
+    """Write the spec to <directory>/<spec name>.json, making the folder if needed. Never overwrites: an existing
+    file raises FileExistsError."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = tracker_spec_path(directory, spec.name)
+    with path.open("x", encoding="utf-8") as file:
+        file.write(spec.model_dump_json(indent=2, exclude_defaults=True) + "\n")
+    return path
+
+
+def tracker_spec_path(directory: Path, name: str) -> Path:
+    return directory / f"{name}.json"
+
+
+def spec_name_for(title: str) -> str:
+    """The spec name for a title: lower case, every run of other characters one hyphen, at most 40 characters,
+    no hyphen at either end. "Other  Item (2)" -> "other-item-2"; "" when the title has no letter or digit."""
+    return NON_NAME_CHARACTERS.sub("-", title.lower()).strip("-")[:MAX_NAME_LENGTH].strip("-")

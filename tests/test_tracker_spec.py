@@ -1,14 +1,22 @@
-"""Unit tests for market.tracker_spec: the TrackerSpec validators and reading spec files."""
+"""Unit tests for market.tracker_spec: the TrackerSpec validators, spec names, and reading and saving spec files."""
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from carousearch.market.tracker_spec import TrackerSpec, list_tracker_specs, load_tracker_spec
+from carousearch.market.tracker_spec import (
+    TrackerSpec,
+    find_tracker_spec,
+    list_tracker_specs,
+    load_tracker_spec,
+    save_tracker_spec,
+    spec_name_for,
+)
 
 EXAMPLE_SPEC_PATH = Path(__file__).parent.parent / "docs" / "examples" / "price_tracker.example.json"
 
@@ -126,3 +134,57 @@ def test_list_skips_a_file_not_named_after_its_spec(tmp_path, caplog):
 
     assert [spec.name for spec in specs] == ["alpha"]
     assert "other-name.json" in caplog.text
+
+
+# --- names, saving and finding ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("Test tracker", "test-tracker"),
+        ("  Other  Item (2) ", "other-item-2"),
+        ("A/B_c", "a-b-c"),
+        ("!!!", ""),
+        ("é", ""),
+    ],
+)
+def test_spec_name_for(title: str, name: str):
+    assert spec_name_for(title) == name
+
+
+def test_a_long_title_gives_a_name_of_at_most_40_characters():
+    name = spec_name_for("a b " * 60)
+
+    assert len(name) <= 40 and not name.endswith("-")
+    assert re.fullmatch(r"[a-z0-9-]{1,40}", name)
+
+
+def test_a_saved_spec_loads_back_equal(tmp_path):
+    spec = TrackerSpec.model_validate(spec_values())
+    directory = tmp_path / "trackers"
+
+    path = save_tracker_spec(directory, spec)
+
+    assert path == directory / "test-tracker.json"
+    assert load_tracker_spec(path) == spec
+
+
+def test_saving_never_overwrites(tmp_path):
+    spec = TrackerSpec.model_validate(spec_values())
+    path = save_tracker_spec(tmp_path, spec)
+    first_text = path.read_text(encoding="utf-8")
+
+    with pytest.raises(FileExistsError):
+        save_tracker_spec(tmp_path, spec.model_copy(update={"title": "Changed"}))
+
+    assert path.read_text(encoding="utf-8") == first_text
+
+
+def test_find_tracker_spec_by_name(tmp_path):
+    spec = TrackerSpec.model_validate(spec_values())
+    save_tracker_spec(tmp_path, spec)
+
+    assert find_tracker_spec(tmp_path, "test-tracker") == spec
+    assert find_tracker_spec(tmp_path, "other") is None
+    assert find_tracker_spec(tmp_path / "missing", "test-tracker") is None
