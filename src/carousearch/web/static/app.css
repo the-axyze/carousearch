@@ -490,6 +490,7 @@ code { padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Conso
 .prices-post:target { background: var(--accent-soft); }
 .prices-money, .prices-months { white-space: nowrap; }
 .prices-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 20px; }
+.prices-title-input { flex: 1 1 14rem; max-width: 24rem; }  /* overrides .search-input's flex: 1 */
 .prices-actions-message { flex-basis: 100%; }
 .prices-actions-message:empty { display: none; }
 .prices-note { margin: 0 0 20px; font-size: 13.5px; }

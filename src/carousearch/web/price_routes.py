@@ -1,7 +1,8 @@
 """The price trackers' pages: GET /prices (one row per tracker spec in <data dir>/trackers) and GET /prices/{name} (a
-tracker's price ranges), from stored data only. GET /prices/{name}/job polls a tracker job; POST /prices/{name}/refresh
-starts one. The POSTs need the page's own HTMX header; the job itself is in web/tracker_jobs.py. Thin: load in a
-worker thread, build the view, render. The loaders here do the SQLite and file I/O.
+tracker's price ranges), from stored data only. GET /prices/{name}/job polls a tracker job; POST /prices (Add) and
+POST /prices/{name}/refresh start one. The POSTs need the page's own HTMX header; the job itself is in
+web/tracker_jobs.py. Thin: load in a worker thread, build the view, render. The loaders here do the SQLite and file
+I/O.
 
 The pages open their own short-lived database connection instead of the shared one: they are read-only and must not
 wait for the one-call-at-a-time lock (`WebServices.turn`) that an Ask run or a tracker job holds for its whole run.
@@ -16,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Form, Query, Request
 from fastapi import Path as PathParameter
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
@@ -26,13 +27,23 @@ from carousearch.config import DATABASE_FILE_NAME
 from carousearch.market.facts import fields_key
 from carousearch.market.price_ranges import PriceRangeReport, price_range_report
 from carousearch.market.tracker import latest_tracker_runs, load_tracked_listings
-from carousearch.market.tracker_spec import TRACKERS_DIR_NAME, TrackerSpec, find_tracker_spec, list_tracker_specs
+from carousearch.market.tracker_spec import (
+    TRACKERS_DIR_NAME,
+    TrackerSpec,
+    find_tracker_spec,
+    list_tracker_specs,
+    spec_name_for,
+    tracker_spec_path,
+)
 from carousearch.web.price_view_models import (
     JOB_RUNNING_MESSAGE,
     NOT_IN_DEMO_MESSAGE,
+    UNKNOWN_TEMPLATE_MESSAGE,
     UNKNOWN_TRACKER_MESSAGE,
     TrackerActions,
+    new_title_problem,
     shown_job,
+    tidy_title,
     tracker_actions,
     tracker_page_view,
     tracker_row,
@@ -40,7 +51,7 @@ from carousearch.web.price_view_models import (
 )
 from carousearch.web.routes import TEMPLATES, Services, refuse_unless_from_the_page
 from carousearch.web.services import WebServices
-from carousearch.web.tracker_jobs import start_refresh_job
+from carousearch.web.tracker_jobs import start_add_job, start_refresh_job
 from carousearch.web.view_models import GENERIC_ERROR_MESSAGE, ErrorMessage
 
 logger = logging.getLogger(__name__)
@@ -67,7 +78,40 @@ async def prices_page(request: Request, services: Services) -> HTMLResponse:
     if isinstance(trackers, ErrorMessage):
         return TEMPLATES.TemplateResponse(request, "prices.html", {"error": trackers}, status_code=500)
     rows = [tracker_row(tracker.report, tracker.updated_at) for tracker in trackers]
-    return TEMPLATES.TemplateResponse(request, "prices.html", {"rows": rows, "public_demo": services.public_demo})
+    context = {"rows": rows, "actions": actions_for(services), "public_demo": services.public_demo}
+    return TEMPLATES.TemplateResponse(request, "prices.html", context)
+
+
+@router.post("/prices", response_class=HTMLResponse)
+async def start_tracker_add(
+    request: Request,
+    services: Services,
+    title: Annotated[str, Form()] = "",
+    like: Annotated[str, Form(max_length=40)] = "",
+) -> HTMLResponse:
+    """Start a job that makes a tracker like `like` for `title`, and send the browser to the new tracker's page; a
+    title whose name has a spec already goes to that page with no job. Refused: not from the page (403), public
+    demo (403), off or no key (409), a bad title (422), an unknown template (422), a job running (409)."""
+    refusal = refuse_unless_from_the_page(request) or refuse_when_off(request, services)
+    if refusal is not None:
+        return refusal
+    title = tidy_title(title)
+    problem = new_title_problem(title)
+    if problem is not None:
+        return prices_message(request, problem, 422)
+    name = spec_name_for(title)
+    trackers_dir = services.data_dir / TRACKERS_DIR_NAME
+    if tracker_spec_path(trackers_dir, name).exists():
+        return go_to(tracker_url(name))
+    template = await run_in_threadpool(find_tracker_spec, trackers_dir, like)
+    if template is None:
+        return prices_message(request, UNKNOWN_TEMPLATE_MESSAGE, 422)
+    refusal = refuse_while_a_job_runs(request, services)
+    if refusal is not None:
+        return refusal
+    start_add_job(services, template, name, title)
+    logger.info("Tracker %s: add started from %s", name, template.name)
+    return go_to(tracker_url(name))
 
 
 @router.get("/prices/{name}", response_class=HTMLResponse)
