@@ -1,34 +1,63 @@
 """What the /prices templates show: one row per tracker, and one section of a tracker's price ranges at a time, as
-chips, a range bar per bar group (a year of month keys) and the section's posts. Pure: reports in, frozen dataclasses
-out. Prices are whole dollars; a month key reads "Jan 2029" with the months from now beside it."""
+chips, a range bar per bar group (a year of month keys) and the section's posts; plus whether Add and Refresh are
+offered, a tracker job's progress and the title check. Pure: reports and jobs in, frozen dataclasses out. Prices are
+whole dollars; a month key reads "Jan 2029" with the months from now beside it."""
 
 import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 from carousearch.market.analysis import PriceStats, price_stats
 from carousearch.market.price_ranges import MONTH_KEY, PriceRange, PriceRangeReport, PriceRangeSection, months_until
+from carousearch.market.tracker_spec import spec_name_for
 from carousearch.storage import ListingRow
 from carousearch.text_render import SINGAPORE_TIME
 from carousearch.web.price_bars import PriceScale, RangeBar, ScaleTick, price_scale, range_bar, scale_ticks
 from carousearch.web.view_models import ErrorMessage
 
+if TYPE_CHECKING:
+    from carousearch.web.tracker_jobs import TrackerJob
+
 PRICES_PAGE_URL = "/prices"
 SECTION_PARAMETER = "section"
 ALL_ROW_LABEL = "all"  # the one bar of a section when the tracker groups by one field
 
+MAX_TITLE_LENGTH = 60  # TrackerSpec.title's max_length
+STAGE_WORDS = {"waiting": "Waiting", "searching": "Searching", "drafting": "Drafting fields", "reading": "Reading"}
+
 UNKNOWN_TRACKER_MESSAGE = ErrorMessage("No price tracker has that name.")
+TITLE_PROBLEM_MESSAGE = ErrorMessage("Title: 1 to 60 characters, with a letter or digit")
+UNKNOWN_TEMPLATE_MESSAGE = ErrorMessage("Pick a tracker to copy")
+JOB_RUNNING_MESSAGE = ErrorMessage("A tracker job is running")
+NOT_IN_DEMO_MESSAGE = ErrorMessage("Not in the public demo")
+ACTIONS_OFF_TEXT = "Add and Refresh are off here"  # no data folder (tests only)
 
 
 @dataclass(frozen=True)
 class TrackerRow:  # one row of /prices
+    name: str
     title: str
     url: str
     kept_count: int
     updated: str  # "1 Dec 10:05", or "-" before the first refresh
+
+
+@dataclass(frozen=True)
+class TrackerActions:  # Add and Refresh
+    enabled: bool
+    note: str  # why they are off, when that is worth saying; "" otherwise
+
+
+@dataclass(frozen=True)
+class TrackerJobView:
+    running: bool
+    status: str  # "Searching", "Reading 40 of 130"
+    error: ErrorMessage | None
+    poll_url: str  # "/prices/<name>/job"
 
 
 @dataclass(frozen=True)
@@ -86,8 +115,9 @@ class BarGroup:  # the consecutive ranges of a section that share one bar
 
 def tracker_row(report: PriceRangeReport, updated_at: datetime | None) -> TrackerRow:
     return TrackerRow(
+        name=report.spec.name,
         title=report.spec.title,
-        url=f"{PRICES_PAGE_URL}/{report.spec.name}",
+        url=tracker_url(report.spec.name),
         kept_count=report.kept_count,
         updated=format_updated(updated_at),
     )
@@ -238,3 +268,58 @@ def format_updated(moment: datetime | None) -> str:
 
 def whole_dollars(price: float | None) -> str:
     return "-" if price is None else f"S${round(price):,}"
+
+
+# --- Add and Refresh ----------------------------------------------------------------------------------------------
+
+
+def tracker_url(name: str) -> str:
+    return f"{PRICES_PAGE_URL}/{name}"
+
+
+def tidy_title(title: str) -> str:
+    return " ".join(title.split())
+
+
+def new_title_problem(title: str) -> ErrorMessage | None:
+    """TITLE_PROBLEM_MESSAGE for a tidied title that is empty, longer than TrackerSpec.title allows, or gives no spec
+    name; else None."""
+    if not title or len(title) > MAX_TITLE_LENGTH or not spec_name_for(title):
+        return TITLE_PROBLEM_MESSAGE
+    return None
+
+
+def tracker_actions(public_demo: bool, has_data_dir: bool, missing_key: str | None) -> TrackerActions:
+    """Off without a word in public demo mode; off with ACTIONS_OFF_TEXT without a data folder; off with
+    "Add and Refresh need <variable> in .env" when the key is missing; else on."""
+    if public_demo:
+        return TrackerActions(enabled=False, note="")
+    if not has_data_dir:
+        return TrackerActions(enabled=False, note=ACTIONS_OFF_TEXT)
+    if missing_key:
+        return TrackerActions(enabled=False, note=f"Add and Refresh need {missing_key} in .env")
+    return TrackerActions(enabled=True, note="")
+
+
+def shown_job(job: "TrackerJob | None") -> TrackerJobView | None:
+    """The job's view when it is running or failed; None for no job or a finished one."""
+    if job is None or not (job.running or job.error is not None):
+        return None
+    return tracker_job_view(job)
+
+
+def tracker_job_view(job: "TrackerJob") -> TrackerJobView:
+    return TrackerJobView(
+        running=job.running,
+        status=job_status(job),
+        error=job.error,
+        poll_url=f"{tracker_url(job.tracker_name)}/job",
+    )
+
+
+def job_status(job: "TrackerJob") -> str:
+    """The stage's word; "Reading 40 of 130" while reading with a known total."""
+    word = STAGE_WORDS[job.stage]
+    if job.stage == "reading" and job.pages_total:
+        return f"{word} {job.pages_done} of {job.pages_total}"
+    return word

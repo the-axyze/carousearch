@@ -24,15 +24,25 @@ from carousearch.screening.pipeline import ScreeningServices
 from carousearch.web.app import WebSettings, create_app
 from carousearch.web.price_bars import RangeBar
 from carousearch.web.price_view_models import (
+    ACTIONS_OFF_TEXT,
+    TITLE_PROBLEM_MESSAGE,
     SectionView,
+    TrackerActions,
     TrackerPageView,
     field_heading,
     format_updated,
+    job_status,
     month_label,
+    new_title_problem,
+    shown_job,
+    tracker_actions,
     tracker_page_view,
+    tracker_row,
     whole_dollars,
 )
 from carousearch.web.services import WebServices
+from carousearch.web.tracker_jobs import JobStage, TrackerJob
+from carousearch.web.view_models import ErrorMessage
 
 from fixture_files import load_json_fixture
 
@@ -427,3 +437,48 @@ def test_one_field_grouping_has_one_all_bar_and_posts_without_a_month() -> None:
         ("all", "group-all", 2, "S$100 to S$200")
     ]
     assert [(post.anchor, post.when, post.months) for post in section.posts] == [("group-all", "", ""), ("", "", "")]
+
+
+# --- Add and Refresh (pure) ---------------------------------------------------------------------------------------
+
+
+def test_a_tracker_row_has_the_specs_name_and_url() -> None:
+    row = tracker_row(price_range_report(SPEC, [], NOW), None)
+
+    assert (row.name, row.url) == ("test-tracker", "/prices/test-tracker")
+
+
+def test_new_title_problem() -> None:
+    assert new_title_problem("Other item 2") is None
+    assert [new_title_problem(title) for title in ("", "!!!", "a" * 61)] == [TITLE_PROBLEM_MESSAGE] * 3
+
+
+def test_tracker_actions() -> None:
+    assert tracker_actions(True, True, None) == TrackerActions(False, "")
+    assert tracker_actions(True, True, "OPENAI_API_KEY") == TrackerActions(False, "")
+    assert tracker_actions(False, False, None) == TrackerActions(False, ACTIONS_OFF_TEXT)
+    assert tracker_actions(False, True, "OPENAI_API_KEY") == TrackerActions(
+        False, "Add and Refresh need OPENAI_API_KEY in .env"
+    )
+    assert tracker_actions(False, True, None) == TrackerActions(True, "")
+
+
+def job(**changes: Any) -> TrackerJob:
+    values: dict[str, Any] = {"tracker_name": "test-tracker", "title": "Test tracker", "started_at": NOW}
+    return TrackerJob(**(values | changes))
+
+
+def test_shown_job_is_a_running_or_failed_job() -> None:
+    failed = job(finished_at=NOW, error=ErrorMessage("No listings found. Nothing saved."))
+
+    assert shown_job(None) is None
+    assert shown_job(job(finished_at=NOW)) is None
+    assert shown_job(job()).running and shown_job(job()).poll_url == "/prices/test-tracker/job"
+    assert shown_job(failed).error == failed.error and not shown_job(failed).running
+
+
+def test_job_status() -> None:
+    assert job_status(job()) == "Waiting"
+    assert job_status(job(stage=JobStage.DRAFTING)) == "Drafting fields"
+    assert job_status(job(stage=JobStage.READING, pages_done=40, pages_total=130)) == "Reading 40 of 130"
+    assert job_status(job(stage=JobStage.READING)) == "Reading"
