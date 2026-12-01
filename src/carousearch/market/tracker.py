@@ -1,0 +1,175 @@
+"""Refresh a price tracker and load what it has stored (Carousell, worker model and SQLite I/O).
+
+`refresh_tracker` harvests the spec's searches, fetches the page of each listing whose facts are missing or older
+than its last change, has the worker model read the spec's fields from it, and stores the facts. Pages that fail and
+listings beyond `max_new_details` are left for the next refresh. `load_tracked_listings` reads the latest harvest of
+each search and the stored facts, with no Carousell request and no model call. The pure parts are in market/facts.py.
+"""
+
+import logging
+import sqlite3
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Protocol
+
+from carousearch import storage
+from carousearch.agent.extraction import FieldSpec
+from carousearch.agent.judging import LISTINGS_PER_MODEL_CALL, batched
+from carousearch.carousell.client import CarousellClient
+from carousearch.carousell.errors import CarousellBlockedError, CarousellError
+from carousearch.market.facts import fields_key, listings_needing_facts, tracked_listing_block, typed_facts
+from carousearch.market.harvest import DEFAULT_REUSE_WINDOW, harvest
+from carousearch.market.hashing import search_request_hash
+from carousearch.market.price_ranges import TrackedListing
+from carousearch.market.tracker_spec import TrackerSpec
+from carousearch.screening.store import DEFAULT_DETAIL_MAX_AGE
+
+logger = logging.getLogger(__name__)
+
+MAX_DETAIL_ERRORS = 3  # listing pages that fail in one refresh before the fetching stops
+
+
+class FactExtractor(Protocol):  # agent.worker.WorkerJudge satisfies it
+    model_name: str
+
+    async def extract_fields(self, specs: Sequence[FieldSpec], listing_blocks: Sequence[str]) -> list[dict[str, Any]]:
+        ...
+
+
+@dataclass(frozen=True)
+class TrackerRefresh:
+    run_ids: list[int]
+    listing_ids: list[str]  # the union of the runs, first occurrence first
+    details_fetched: int  # listing pages requested from Carousell (fresh cached pages are not counted)
+    facts_saved: int
+    failed_listing_ids: list[str]  # page or model failed; read again on the next refresh
+    waiting_listing_ids: list[str]  # beyond max_new_details; read on the next refresh
+
+
+async def refresh_tracker(
+    client: CarousellClient,
+    connection: sqlite3.Connection,
+    spec: TrackerSpec,
+    extractor: FactExtractor,
+    clock: Callable[[], datetime],
+    reuse_within: timedelta | None = DEFAULT_REUSE_WINDOW,
+) -> TrackerRefresh:
+    """Harvest, fetch the pages of the listings that need reading, read their facts and store them.
+
+    A blocked Carousell request stops everything at once (CarousellBlockedError propagates).
+    """
+    run_ids, listing_ids = harvest_searches(client, connection, spec, clock, reuse_within)
+    rows = storage.load_listing_rows(connection, listing_ids)
+    key = fields_key(spec.fields, extractor.model_name)
+    needing = listings_needing_facts(rows, storage.load_listing_facts(connection, key, listing_ids))
+    to_read, waiting = needing[: spec.max_new_details], needing[spec.max_new_details :]
+
+    descriptions, details_fetched, failed_pages, not_fetched = fetch_descriptions(client, connection, to_read, clock)
+    rows_by_id = {row.listing_id: row for row in rows}
+    blocks = {listing_id: tracked_listing_block(rows_by_id[listing_id], text) for listing_id, text in descriptions.items()}
+    facts_saved, failed_batches = await read_and_save_facts(connection, spec, extractor, key, blocks, clock)
+
+    return TrackerRefresh(
+        run_ids=run_ids,
+        listing_ids=listing_ids,
+        details_fetched=details_fetched,
+        facts_saved=facts_saved,
+        failed_listing_ids=failed_pages + failed_batches,
+        waiting_listing_ids=not_fetched + waiting,
+    )
+
+
+def harvest_searches(
+    client: CarousellClient,
+    connection: sqlite3.Connection,
+    spec: TrackerSpec,
+    clock: Callable[[], datetime],
+    reuse_within: timedelta | None,
+) -> tuple[list[int], list[str]]:
+    """Harvest every search of the spec: the run ids and the union of their listing ids, first occurrence first."""
+    run_ids: list[int] = []
+    listing_ids: dict[str, None] = {}  # insertion-ordered set
+    for request in spec.searches:
+        outcome = harvest(client, connection, request, spec.limits, clock, reuse_within)
+        run_ids.append(outcome.run_id)
+        listing_ids.update(dict.fromkeys(outcome.listing_ids))
+    return run_ids, list(listing_ids)
+
+
+def fetch_descriptions(
+    client: CarousellClient,
+    connection: sqlite3.Connection,
+    listing_ids: Sequence[str],
+    clock: Callable[[], datetime],
+) -> tuple[dict[str, str | None], int, list[str], list[str]]:
+    """Each listing's description from a fresh cached page or from Carousell, in order.
+
+    Returns the descriptions by listing id, the number of pages requested, the listings whose page failed, and the
+    listings not fetched because `MAX_DETAIL_ERRORS` pages failed first.
+    """
+    descriptions: dict[str, str | None] = {}
+    pages_requested = 0
+    failed: list[str] = []
+    for index, listing_id in enumerate(listing_ids):
+        if len(failed) >= MAX_DETAIL_ERRORS:
+            return descriptions, pages_requested, failed, list(listing_ids[index:])
+        now = clock()
+        detail = storage.load_cached_listing_detail(connection, listing_id, now, DEFAULT_DETAIL_MAX_AGE)
+        if detail is None:
+            pages_requested += 1
+            try:
+                detail = client.get_listing(listing_id)
+            except CarousellBlockedError:
+                raise
+            except CarousellError as error:
+                logger.warning("Listing %s: its page could not be fetched: %s", listing_id, error)
+                failed.append(listing_id)
+                continue
+            storage.cache_listing_detail(connection, detail, now)
+        descriptions[listing_id] = detail.description
+    return descriptions, pages_requested, failed, []
+
+
+async def read_and_save_facts(
+    connection: sqlite3.Connection,
+    spec: TrackerSpec,
+    extractor: FactExtractor,
+    key: str,
+    blocks: dict[str, str],
+    clock: Callable[[], datetime],
+) -> tuple[int, list[str]]:
+    """Read the spec's fields from each listing block in batches and store them: the number of listings saved and
+    the listings whose batch failed. A listing the model leaves out of its answer gets all-null facts."""
+    from pydantic_ai.exceptions import AgentRunError  # Imported here so loading a report does not pay for Pydantic AI
+
+    saved = 0
+    failed: list[str] = []
+    for batch in batched(list(blocks), LISTINGS_PER_MODEL_CALL):
+        try:
+            answer_rows = await extractor.extract_fields(spec.fields, [blocks[listing_id] for listing_id in batch])
+        except AgentRunError as error:
+            logger.warning("The worker model failed on a batch of %d listings: %s", len(batch), error)
+            failed += batch
+            continue
+        answers_by_id = {str(row.get("listing_id")): row for row in answer_rows}
+        extracted_at = clock()
+        for listing_id in batch:
+            facts = typed_facts(spec.fields, answers_by_id.get(listing_id, {}))
+            storage.save_listing_facts(connection, key, listing_id, facts, extracted_at)
+            saved += 1
+    return saved, failed
+
+
+def load_tracked_listings(connection: sqlite3.Connection, spec: TrackerSpec, fields_key: str) -> list[TrackedListing]:
+    """The listings of each search's latest finished harvest, each with its stored facts or None. No Carousell
+    request, no model call."""
+    listing_ids: dict[str, None] = {}  # insertion-ordered set
+    for request in spec.searches:
+        normalised = request.model_copy(update={"page_cursor": None, "page_size": spec.limits.page_size})
+        run = storage.find_latest_finished_run(connection, search_request_hash(normalised))
+        if run is not None:
+            listing_ids.update(dict.fromkeys(storage.load_run_listing_ids(connection, run.id)))
+    rows = storage.load_listing_rows(connection, list(listing_ids))
+    facts = storage.load_listing_facts(connection, fields_key, list(listing_ids))
+    return [TrackedListing(row, facts[row.listing_id].facts if row.listing_id in facts else None) for row in rows]
