@@ -8,6 +8,9 @@
   {%- else %}
   <h2 class="prices-heading">{{ view.title }}</h2>
   <p class="muted prices-counts">{{ view.counts }}</p>
+  {%- if chart %}
+  {% include "partials/price_chart.html" %}
+  {%- endif %}
   {%- for section in view.sections %}
   <section class="prices-section">
     <h3 class="prices-section-heading">{{ section.label }} <span class="muted">{{ section.summary }}</span></h3>

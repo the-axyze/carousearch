@@ -26,6 +26,7 @@ from carousearch.market.facts import fields_key
 from carousearch.market.price_ranges import PriceRangeReport, price_range_report
 from carousearch.market.tracker import latest_tracker_runs, load_tracked_listings
 from carousearch.market.tracker_spec import TRACKERS_DIR_NAME, TrackerSpec, list_tracker_specs
+from carousearch.web.price_chart import price_chart
 from carousearch.web.price_view_models import UNKNOWN_TRACKER_MESSAGE, tracker_page_view, tracker_row
 from carousearch.web.routes import TEMPLATES, Services
 from carousearch.web.view_models import GENERIC_ERROR_MESSAGE, ErrorMessage
@@ -71,7 +72,11 @@ async def tracker_page(request: Request, services: Services, name: TrackerName) 
     if tracker is None:
         context = {"error": UNKNOWN_TRACKER_MESSAGE}
         return TEMPLATES.TemplateResponse(request, "price_tracker.html", context, status_code=404)
-    context = {"view": tracker_page_view(tracker.report, tracker.updated_at), "public_demo": services.public_demo}
+    context = {
+        "view": tracker_page_view(tracker.report, tracker.updated_at),
+        "chart": price_chart(tracker.report),
+        "public_demo": services.public_demo,
+    }
     return TEMPLATES.TemplateResponse(request, "price_tracker.html", context)
 
 

@@ -1,0 +1,32 @@
+<section class="price-chart" aria-label="{{ chart.heading }}">
+  <h3 class="price-chart-heading">{{ chart.heading }} <span class="muted">dot = listing</span></h3>
+  <div class="price-chart-panels">
+    {%- for panel in chart.panels %}
+    <figure class="price-chart-panel">
+      <figcaption>{{ panel.label }} <span class="muted">{{ panel.count }}</span></figcaption>
+      <svg viewBox="0 0 {{ chart.plot.width }} {{ chart.plot.height }}" role="group" aria-label="{{ panel.label }}">
+        {%- for tick in chart.price_ticks %}
+        <line class="price-chart-grid" x1="{{ chart.plot.left }}" x2="{{ chart.plot.right }}" y1="{{ tick.position }}" y2="{{ tick.position }}"/>
+        <text class="price-chart-tick" x="{{ chart.plot.left - 6 }}" y="{{ tick.position + 3 }}" text-anchor="end">{{ tick.label }}</text>
+        {%- endfor %}
+        {%- for tick in chart.year_ticks %}
+        <line class="price-chart-axis" x1="{{ tick.position }}" x2="{{ tick.position }}" y1="{{ chart.plot.bottom }}" y2="{{ chart.plot.bottom + 4 }}"/>
+        {%- if tick.label %}<text class="price-chart-tick" x="{{ tick.position }}" y="{{ chart.plot.bottom + 16 }}" text-anchor="middle">{{ tick.label }}</text>{% endif %}
+        {%- endfor %}
+        <line class="price-chart-axis" x1="{{ chart.plot.left }}" x2="{{ chart.plot.right }}" y1="{{ chart.plot.bottom }}" y2="{{ chart.plot.bottom }}"/>
+        {%- if chart.no_date_x is not none %}
+        <text class="price-chart-tick" x="{{ chart.no_date_x }}" y="{{ chart.plot.bottom + 16 }}" text-anchor="middle">no date</text>
+        {%- endif %}
+        {%- for point in panel.points %}
+        <a class="price-chart-point" href="{{ point.url }}" target="_blank" rel="noopener noreferrer"
+           data-price="{{ point.price }}" data-when="{{ point.when }}" data-title="{{ point.title }}">
+          <title>{{ point.price }} · {{ point.when }} · {{ point.title }}</title>
+          <circle class="price-chart-hit" cx="{{ point.x }}" cy="{{ point.y }}" r="12"/>
+          <circle class="price-chart-dot" cx="{{ point.x }}" cy="{{ point.y }}" r="4.5"/>
+        </a>
+        {%- endfor %}
+      </svg>
+    </figure>
+    {%- endfor %}
+  </div>
+</section>

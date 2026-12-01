@@ -145,6 +145,58 @@ def test_the_report_page_shows_sections_rows_and_listings(tmp_path: Path) -> Non
     assert carousell.calls == []
 
 
+def chart_markup(page: str) -> str:
+    start = page.index('<section class="price-chart"')
+    return page[start:page.index("</section>", start)]
+
+
+def test_the_report_page_shows_a_chart_panel_per_section_and_a_dot_per_listing(tmp_path: Path) -> None:
+    listing_ids = seed_data_folder(tmp_path)
+    services, carousell = build_services(tmp_path)
+
+    with open_client(services) as client:
+        page = client.get("/prices/test-tracker").text
+
+    chart = chart_markup(page)
+    assert "Price by expiry" in chart
+    assert chart.count('<figure class="price-chart-panel">') == 2
+    assert chart.count('<a class="price-chart-point"') == 3
+    for listing_id in listing_ids[:3]:
+        assert f'{listing_id}/" target="_blank" rel="noopener noreferrer"' in chart
+    assert ">no date</text>" in chart
+    assert carousell.calls == []
+
+
+def test_a_tracker_without_a_date_group_has_no_chart(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)
+    spec_file = tmp_path / "trackers" / "test-tracker.json"
+    spec_file.write_text(json.dumps({**SPEC_VALUES, "group_by": ["variant"]}), encoding="utf-8")
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        page = client.get("/prices/test-tracker").text
+
+    assert "3 listings" in page
+    assert "price-chart" not in page
+
+
+def test_a_listing_title_is_escaped_in_the_chart(tmp_path: Path) -> None:
+    listing_ids = seed_data_folder(tmp_path)
+    title = 'Listing <1> "quoted"'
+    with closing(storage.open_database(tmp_path / DATABASE_FILE_NAME)) as connection:
+        connection.execute("UPDATE listings SET title = ? WHERE listing_id = ?", (title, listing_ids[0]))
+        connection.commit()
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        page = client.get("/prices/test-tracker").text
+
+    chart = chart_markup(page)
+    assert title not in page
+    assert 'data-title="Listing &lt;1&gt; &#34;quoted&#34;"' in chart
+    assert "· Listing &lt;1&gt; &#34;quoted&#34;</title>" in chart
+
+
 def test_the_facts_are_read_under_the_tracker_model(tmp_path: Path) -> None:
     seed_data_folder(tmp_path)  # facts stored under DEFAULT_TRACKER_MODEL
     services, _ = build_services(tmp_path)
