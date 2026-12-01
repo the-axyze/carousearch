@@ -23,6 +23,7 @@ from carousearch.market.tracker_spec import TrackerSpec
 
 from fake_carousell import FakeCarousell
 from fixture_files import listing_cards, load_json_fixture
+from tracker_examples import blocked_response
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 DETAIL_PATH = re.compile(r"/listings/(\d+)/detail/")
@@ -62,11 +63,6 @@ def search_page(listing_ids: list[str], next_page: str | None, prices: list[str]
     if next_page is not None:
         response_json["data"]["session"] = next_page
     return httpx.Response(200, json=response_json)
-
-
-def blocked_response() -> httpx.Response:
-    challenge = load_json_fixture("cloudflare_challenge.json")
-    return httpx.Response(challenge["status_code"], headers=challenge["headers"], text=challenge["body"])
 
 
 class TrackerCarousell(FakeCarousell):

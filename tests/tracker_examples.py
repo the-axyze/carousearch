@@ -1,8 +1,14 @@
-"""Shared price tracker test data: a neutral template spec and the fields a model would draft from it."""
+"""Shared price tracker test data: a neutral template spec, the fields a model would draft from it, and Carousell
+answers for the fakes."""
 
+import copy
 from typing import Any
 
+import httpx
+
 from carousearch.market.tracker_spec import TrackerSpec
+
+from fixture_files import load_json_fixture
 
 TEMPLATE_VALUES: dict[str, Any] = {  # tests/test_web_prices.py's SPEC_VALUES, with a price_min on its search
     "name": "test-tracker",
@@ -28,3 +34,16 @@ def drafted_fields(**changes: dict[str, Any]) -> list[dict[str, Any]]:
         {"name": "expiry", "type": "date", "hint": "The expiry date stated, drafted."},
     ]
     return [changes.get(field["name"], field) for field in fields]
+
+
+def empty_search_response() -> httpx.Response:
+    """The saved search fixture with no results and no next page."""
+    response_json = copy.deepcopy(load_json_fixture("search_price_condition.json"))
+    response_json["data"]["results"] = []
+    response_json["data"]["hasMore"] = False
+    return httpx.Response(200, json=response_json)
+
+
+def blocked_response() -> httpx.Response:
+    challenge = load_json_fixture("cloudflare_challenge.json")
+    return httpx.Response(challenge["status_code"], headers=challenge["headers"], text=challenge["body"])
