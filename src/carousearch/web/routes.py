@@ -5,8 +5,8 @@ sellers" panel), and the plan's buttons: POST /ask/{run_id}/execute, /revise (on
 Thin: read, call, render.
 
 Only the Ask POSTs start model calls, and only POST .../execute spends Carousell requests beyond planning's. While an
-Ask run plans or runs, the filter-search and detail routes answer at once with a "waiting" partial that asks again
-every 2 s, instead of queueing behind the run for minutes.
+Ask run plans or runs, or a tracker job runs, the filter-search and detail routes answer at once with a "waiting"
+partial that asks again every 2 s, instead of queueing behind it for minutes.
 """
 
 import logging
@@ -108,7 +108,7 @@ async def search_page(request: Request, services: Services) -> HTMLResponse:
         "public_demo": services.public_demo,
     }
     if mode == PageMode.FILTERS and search_request is not None:
-        if active_run is not None:
+        if carousell_is_busy(services):
             context["waiting"] = waiting_view(f"/results?{request.url.query}")
         else:
             context |= await results_context(request, services, search_request, hide_multi_item, ResultsTally())
@@ -121,7 +121,7 @@ async def results_partial(request: Request, services: Services) -> HTMLResponse:
     params = read_query_params(request)
     search_request = search_request_from_params(params) if mode_from_params(params) == PageMode.FILTERS else None
     hide_multi_item = hide_multi_item_from_params(params)
-    waiting = search_request is not None and services.prompt_runs.active() is not None
+    waiting = search_request is not None and carousell_is_busy(services)
     # The address bar shows the page URL (/?q=...), not this partial's, so a reload or bookmark gets the full page.
     # A waiting partial asking again pushes nothing: the first answer already did.
     pushes_url = not search_request or not search_request.page_cursor
@@ -143,7 +143,7 @@ async def results_partial(request: Request, services: Services) -> HTMLResponse:
 async def listing_detail_partial(
     request: Request, services: Services, listing_id: Annotated[str, PathParameter(pattern=r"^[0-9]+$")]
 ) -> HTMLResponse:
-    if services.prompt_runs.active() is not None:
+    if carousell_is_busy(services):
         context = {"waiting": waiting_view(request.url.path, for_detail=True)}
         return TEMPLATES.TemplateResponse(request, "partials/ask_waiting.html", context)
     outcome = await call_in_turn(request, services, load_listing, listing_id, services)
@@ -302,6 +302,11 @@ def planned_run_or_refusal(
     if busy is not None:
         return None, busy
     return run, None
+
+
+def carousell_is_busy(services: WebServices) -> bool:
+    """An Ask run or a tracker job holds the Carousell client for its whole run."""
+    return services.prompt_runs.active() is not None or services.tracker_jobs.active() is not None
 
 
 def refuse_unless_from_the_page(request: Request) -> HTMLResponse | None:

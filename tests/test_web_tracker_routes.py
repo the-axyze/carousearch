@@ -16,10 +16,11 @@ from carousearch.web.price_view_models import (
     TITLE_PROBLEM_MESSAGE,
     UNKNOWN_TEMPLATE_MESSAGE,
 )
+from carousearch.web.prompt_view_models import DETAIL_WAITING_TEXT, SEARCH_WAITING_TEXT
 from carousearch.web.services import WebServices
 from carousearch.web.view_models import RATE_LIMITED_MESSAGE, ErrorMessage
 
-from fake_carousell import FakeCarousell
+from fake_carousell import SEARCH_PATH, FakeCarousell
 from tracker_examples import (
     NOW,
     TrackerModel,
@@ -286,3 +287,26 @@ def test_an_add_is_refused_while_a_job_runs(tmp_path: Path) -> None:
 
     assert response.status_code == 409 and JOB_RUNNING_MESSAGE.text in response.text
     assert services.tracker_jobs.active() is running
+
+
+# --- searches while a job runs ------------------------------------------------------------------------------------
+
+
+def test_searches_and_details_wait_while_a_job_runs(tmp_path: Path) -> None:
+    carousell = FakeCarousell()
+    services = services_for(tmp_path, carousell)
+    job = services.tracker_jobs.start("test-tracker", "Test tracker", NOW)
+
+    with open_client(services) as client:
+        page = client.get("/?q=test+item").text
+        results = client.get("/results?q=test+item").text
+        detail = client.get("/listing/300").text
+        searches_while_running = [request for request in carousell.api_requests if request.url.path == SEARCH_PATH]
+        job.finish(NOW)
+        after = client.get("/results?q=test+item").text
+
+    assert SEARCH_WAITING_TEXT in page and SEARCH_WAITING_TEXT in results and 'hx-trigger="every 2s"' in results
+    assert DETAIL_WAITING_TEXT in detail
+    assert searches_while_running == []
+    assert SEARCH_WAITING_TEXT not in after
+    assert any(request.url.path == SEARCH_PATH for request in carousell.api_requests)

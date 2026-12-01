@@ -697,10 +697,10 @@ def test_a_filter_search_during_a_run_waits_and_never_overlaps_an_agent_tool_cal
 
     assert searches_while_running == 0  # the agent's own search is still held at the gate
     assert waiting.status_code == 200
-    assert "An Ask run is in progress; your search will run when it finishes." in waiting.text
+    assert "Carousell is in use by a run; your search will run when it finishes." in waiting.text
     assert f'hx-get="{SEARCH}"' in waiting.text.replace("&amp;", "&")
     assert 'hx-trigger="every 2s"' in waiting.text and 'class="card"' not in waiting.text
-    assert "An Ask run is in progress" in waiting_page.text and 'class="card"' not in waiting_page.text
+    assert "Carousell is in use by a run" in waiting_page.text and 'class="card"' not in waiting_page.text
     assert "these details will load when it finishes" in waiting_detail.text
     assert 'id="ask-progress"' in ask_page.text  # the page shows the run in flight
     assert results.text.count('class="card"') == 8 and "HX-Push-Url" not in results.headers
@@ -980,7 +980,7 @@ def test_a_filter_search_waits_while_the_plan_is_being_made() -> None:
             carousell.gate.set()
         poll_until(client, run_id, lambda text: PLAN_MARKER in text)
 
-    assert "An Ask run is in progress" in waiting.text
+    assert "Carousell is in use by a run" in waiting.text
     assert carousell.overlaps == 0
 
 
