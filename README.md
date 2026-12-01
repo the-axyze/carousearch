@@ -529,7 +529,7 @@ The file name must match the spec's `name`: `track --spec <name>` refuses a file
 
 In the web app, **Prices** (top right of the search page) lists the trackers, and `/prices/<name>` shows each group's low, median and high, a row per month or value that opens to its listings. Both pages read stored data only. A daily refresh is not scheduled yet: run `track` by hand, or from cron like the canary.
 
-When a tracker groups by a date field, `/prices/<name>` also draws a chart above its tables (`web/price_chart.py`): one panel per section, one dot per kept listing at its month and price, and each dot a link that opens the listing in a new tab (hover, focus or a first tap shows its price, month and title). Listings without a month sit in a "no date" lane at the right edge of each panel, and the tables stay below the chart as the table view.
+When a tracker groups by a date field, `/prices/<name>` also draws a chart above its tables (`web/price_chart.py`): one plot the width of the page with one dot per kept listing at its month and price, each dot a link that opens the listing in a new tab (hover, focus or a first tap shows its price, section, month and title), and a row of chips above it, "All" and one per section, where picking a section greys the other sections' dots. Listings without a month sit in a "no date" lane at the right edge of the plot, and the tables stay below the chart as the table view.
 
 ## Outreach: offer messages to sellers
 
