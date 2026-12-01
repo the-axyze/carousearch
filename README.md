@@ -527,9 +527,15 @@ A refresh harvests the searches, fetches the page of every listing it has not re
 
 The file name must match the spec's `name`: `track --spec <name>` refuses a file whose spec has another name, and `/prices` skips it with a warning in the log. An explicit path (`--spec path/to/file.json`) is not checked.
 
-In the web app, **Prices** (top right of the search page) lists the trackers, and `/prices/<name>` shows each group's low, median and high, a row per month or value that opens to its listings. Both pages read stored data only. A daily refresh is not scheduled yet: run `track` by hand, or from cron like the canary.
+In the web app, **Prices** (top right of the search page) lists the trackers, and `/prices/<name>` shows a tracker one section at a time as price bars above its posts. Both pages read stored data only. A daily refresh is not scheduled yet: run `track` by hand, or from cron like the canary.
 
-When a tracker groups by a date field, `/prices/<name>` also draws a chart above its tables (`web/price_chart.py`): one plot the width of the page with one dot per kept listing at its month and price, each dot a link that opens the listing in a new tab (hover, focus or a first tap shows its price, section, month and title), and a row of chips above it, "All" and one per section, where picking a section greys the other sections' dots. Listings without a month sit in a "no date" lane at the right edge of the plot, and the tables stay below the chart as the table view.
+A tracker's page (`web/price_view_models.py` and `web/price_bars.py`, built to [docs/PRICE_BARS_PLAN.md](docs/PRICE_BARS_PLAN.md)) works like this:
+
+- **Chips**: one per section (a value of the first `group_by` field) with its listing count. They are plain links (`?section=<key>`), so a section can be bookmarked; without one, the section with the most listings is shown.
+- **Bars**: one per group of the second `group_by` field, where a month is grouped by its year and "unknown" comes last. A bar runs from the group's lowest to its highest asking price on a price scale made for the section, with a tick at the median when the group has 3 or more prices; the range and median are written beside it. A bar's label jumps to the group's first post.
+- **Posts**: the section's listings group by group, each with its month and the months left, its price and its title, which opens the listing in a new tab.
+
+The per-month table of low, median and high is no longer on the page; `carousearch track` still prints it.
 
 ## Outreach: offer messages to sellers
 
