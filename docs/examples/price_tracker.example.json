@@ -1,27 +1,55 @@
 {
   "name": "yamaha-r15",
   "title": "Yamaha R15",
-  "searches": [{"query": "yamaha r15", "category": "7100", "price_min": 1000}],
-  "limits": {"max_pages": 10},
+  "searches": [
+    {
+      "query": "yamaha r15",
+      "category": "7100",
+      "price_min": 1000
+    }
+  ],
+  "limits": {
+    "max_pages": 10
+  },
   "fields": [
     {
       "name": "listing_kind",
       "type": "enum",
-      "enum_values": ["one_bike_full_price", "deposit_or_instalment_price", "several_bikes", "not_a_bike_for_sale"],
-      "hint": "What the post offers. one_bike_full_price: one motorcycle at its full selling price. deposit_or_instalment_price: the price is a deposit, down payment or monthly instalment. several_bikes: more than one motorcycle or model. not_a_bike_for_sale: a wanted ad, rental, parts, accessories or sold notice."
+      "enum_values": [
+        "one_bike_full_price",
+        "deposit_or_instalment_price",
+        "several_bikes",
+        "different_model",
+        "not_a_bike_for_sale"
+      ],
+      "hint": "one_bike_full_price: one Yamaha R15 at its full price, even if instalments are also offered. deposit_or_instalment_price: the listed price itself is only a deposit or instalment. several_bikes: more than one motorcycle. different_model: not an R15. not_a_bike_for_sale: wanted, rental, parts, sold."
     },
     {
       "name": "variant",
       "type": "enum",
-      "enum_values": ["V1", "V2", "V3", "V4", "M"],
+      "enum_values": [
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "M"
+      ],
       "hint": "The Yamaha R15 version the seller states: V1, V2, V3, V4, or M for the R15M. Null when no version is stated or the bike is not an R15."
     },
     {
       "name": "coe_expiry",
       "type": "date",
-      "hint": "The date the COE expires or is valid until, for the one bike offered. Null when only a year is stated, when no COE date is stated, or when several bikes are listed."
+      "hint": "The month and year the COE expires or is valid until, for the one bike offered, also when no day is given (COE till JAN 2030 is 2030-01-01). Null when only a year is stated or no COE date is stated. Never work it out from a registration date."
     }
   ],
-  "keep": {"field": "listing_kind", "values": ["one_bike_full_price"]},
-  "group_by": ["variant", "coe_expiry"]
+  "keep": {
+    "field": "listing_kind",
+    "values": [
+      "one_bike_full_price"
+    ]
+  },
+  "group_by": [
+    "variant",
+    "coe_expiry"
+  ]
 }
