@@ -10,6 +10,7 @@ from carousearch.market.analysis import PriceStats
 
 MAX_SCALE_STEPS = 5
 MEDIAN_MINIMUM_COUNT = 3  # a median tick needs at least this many prices
+FENCE_SPREADS = 3  # the scale's top is at most this many interquartile ranges above the upper quartile
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,15 @@ class RangeBar:  # one group's bar, in percent of the track
     left: float  # the lowest price
     right: float  # the highest price; equal to left for a single price
     median: float | None  # None with fewer than MEDIAN_MINIMUM_COUNT prices
+
+
+def fenced_maximum(stats: PriceStats) -> float:
+    """The highest price the scale should reach: the maximum, or the upper quartile plus FENCE_SPREADS interquartile
+    ranges when that is lower and the quartiles differ."""
+    spread = stats.p75 - stats.p25
+    if spread <= 0:
+        return stats.maximum
+    return min(stats.maximum, stats.p75 + FENCE_SPREADS * spread)
 
 
 def price_scale(lowest: float, highest: float) -> PriceScale:
@@ -65,7 +75,7 @@ def tick_anchor(position: int, tick_count: int) -> str:
 
 
 def scale_percent(price: float, scale: PriceScale) -> float:
-    return round((price - scale.low) / (scale.high - scale.low) * 100, 2)
+    return round(min(100.0, max(0.0, (price - scale.low) / (scale.high - scale.low) * 100)), 2)
 
 
 def range_bar(stats: PriceStats, scale: PriceScale) -> RangeBar:

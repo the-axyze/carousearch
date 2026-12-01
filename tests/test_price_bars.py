@@ -6,9 +6,11 @@ from carousearch.market.analysis import price_stats
 from carousearch.web.price_bars import (
     PriceScale,
     RangeBar,
+    fenced_maximum,
     price_scale,
     price_tick_label,
     range_bar,
+    scale_percent,
     scale_ticks,
 )
 
@@ -57,3 +59,26 @@ def test_range_bar_runs_from_lowest_to_highest_with_a_median_from_three_prices(
 
 def test_price_tick_label() -> None:
     assert [price_tick_label(value) for value in (0, 500, 5000, 7500, 10000)] == ["0", "500", "5k", "7.5k", "10k"]
+
+
+def test_fenced_maximum_is_the_maximum_when_the_quartiles_are_equal() -> None:
+    assert fenced_maximum(price_stats([100, 100, 100, 100, 5000])) == 5000
+
+
+def test_fenced_maximum_is_the_maximum_inside_the_fence() -> None:
+    assert fenced_maximum(price_stats([100, 200, 300, 400, 500])) == 500
+
+
+def test_fenced_maximum_is_the_fence_when_one_price_is_far_above() -> None:
+    stats = price_stats([100, 200, 300, 400, 999999])  # p25 200, p75 400
+
+    assert fenced_maximum(stats) == 400 + 3 * 200
+
+
+def test_scale_percent_is_clamped_to_the_track() -> None:
+    assert scale_percent(20000, SCALE) == 100
+    assert scale_percent(0, SCALE) == 0
+
+
+def test_a_bar_whose_maximum_is_past_the_scale_ends_at_the_track_end() -> None:
+    assert range_bar(price_stats([4000, 5000, 999999]), SCALE).right == 100
