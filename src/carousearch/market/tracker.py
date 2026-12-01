@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 MAX_DETAIL_ERRORS = 3  # listing pages that fail in one refresh before the fetching stops
 
+ReadProgress = Callable[[int, int], None]  # (listing pages done, listing pages to read); it may raise to stop
+
 
 class FactExtractor(Protocol):  # agent.worker.WorkerJudge satisfies it
     model_name: str
@@ -63,10 +65,12 @@ async def refresh_tracker(
     extractor: FactExtractor,
     clock: Callable[[], datetime],
     reuse_within: timedelta | None = DEFAULT_REUSE_WINDOW,
+    progress: ReadProgress | None = None,
 ) -> TrackerRefresh:
     """Harvest, fetch the pages of the listings that need reading, read their facts and store them.
 
-    A blocked Carousell request stops everything at once (CarousellBlockedError propagates).
+    A blocked Carousell request stops everything at once (CarousellBlockedError propagates). `progress`, if given, is
+    called before each listing page; whatever it raises stops the refresh.
     """
     run_ids, listing_ids = harvest_searches(client, connection, spec, clock, reuse_within)
     rows = storage.load_listing_rows(connection, listing_ids)
@@ -74,7 +78,7 @@ async def refresh_tracker(
     needing = listings_needing_facts(rows, storage.load_listing_facts(connection, key, listing_ids))
     to_read, waiting = needing[: spec.max_new_details], needing[spec.max_new_details :]
 
-    fetched = fetch_descriptions(client, connection, to_read, clock)
+    fetched = fetch_descriptions(client, connection, to_read, clock, progress)
     rows_by_id = {row.listing_id: row for row in rows}
     blocks = {
         listing_id: tracked_listing_block(rows_by_id[listing_id], text)
@@ -114,6 +118,7 @@ def fetch_descriptions(
     connection: sqlite3.Connection,
     listing_ids: Sequence[str],
     clock: Callable[[], datetime],
+    progress: ReadProgress | None = None,
 ) -> FetchedDescriptions:
     """Each listing's description from a fresh cached page or from Carousell, in order, until `MAX_DETAIL_ERRORS`
     pages have failed."""
@@ -123,6 +128,8 @@ def fetch_descriptions(
     for index, listing_id in enumerate(listing_ids):
         if len(failed) >= MAX_DETAIL_ERRORS:
             return FetchedDescriptions(descriptions, pages_requested, failed, list(listing_ids[index:]))
+        if progress is not None:
+            progress(index, len(listing_ids))
         now = clock()
         detail = storage.load_cached_listing_detail(connection, listing_id, now, DEFAULT_DETAIL_MAX_AGE)
         if detail is None:

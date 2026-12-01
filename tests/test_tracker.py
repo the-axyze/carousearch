@@ -128,9 +128,9 @@ def two_pages() -> dict[str | None, httpx.Response]:
     return {None: search_page(["1", "2", "3", "4", "5"], "page-2"), "page-2": search_page(["6", "7", "8"], None)}
 
 
-def refresh(carousell, connection, extractor, spec=SPEC, clock_time=NOW, reuse_within=None):
+def refresh(carousell, connection, extractor, spec=SPEC, clock_time=NOW, reuse_within=None, progress=None):
     return asyncio.run(
-        refresh_tracker(carousell.client(), connection, spec, extractor, lambda: clock_time, reuse_within)
+        refresh_tracker(carousell.client(), connection, spec, extractor, lambda: clock_time, reuse_within, progress)
     )
 
 
@@ -269,3 +269,40 @@ def test_load_tracked_listings_pairs_rows_with_facts_or_none(connection) -> None
 
 def test_load_tracked_listings_without_a_harvest_is_empty(connection) -> None:
     assert load_tracked_listings(connection, SPEC, "any-key") == []
+
+
+# --- progress -----------------------------------------------------------------------------------------------------
+
+
+def test_progress_is_called_before_each_listing_page(connection) -> None:
+    calls: list[tuple[int, int]] = []
+
+    refresh(TrackerCarousell(two_pages()), connection, FakeExtractor(all_whole(["1"])),
+            progress=lambda done, total: calls.append((done, total)))
+
+    assert calls == [(index, 8) for index in range(8)]
+
+
+def test_progress_counts_only_the_listings_read_this_time(connection) -> None:
+    calls: list[tuple[int, int]] = []
+    spec = SPEC.model_copy(update={"max_new_details": 3})
+
+    refresh(TrackerCarousell(two_pages()), connection, FakeExtractor({}), spec=spec,
+            progress=lambda done, total: calls.append((done, total)))
+
+    assert calls == [(0, 3), (1, 3), (2, 3)]
+
+
+def test_an_error_raised_by_progress_stops_the_refresh(connection) -> None:
+    carousell = TrackerCarousell(two_pages())
+    extractor = FakeExtractor(all_whole(["1", "2", "3"]))
+
+    def stop_on_third_call(done: int, total: int) -> None:
+        if done == 2:
+            raise RuntimeError("stop")
+
+    with pytest.raises(RuntimeError):
+        refresh(carousell, connection, extractor, progress=stop_on_third_call)
+
+    assert len(carousell.detail_requests) == 2
+    assert stored_facts(connection, extractor) == {}
