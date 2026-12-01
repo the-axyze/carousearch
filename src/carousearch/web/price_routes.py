@@ -1,6 +1,6 @@
 """The price trackers' pages: GET /prices (one row per tracker spec in <data dir>/trackers) and GET /prices/{name} (a
 tracker's price ranges; with three group fields an index of its first field's groups, and one group's ranges with
-?group=), from stored data only. GET /prices/{name}/job polls a tracker job; POST /prices (Add) and
+?group=) and GET /prices/{name}/excluded (the listings its keep rule set aside), from stored data only. GET /prices/{name}/job polls a tracker job; POST /prices (Add) and
 POST /prices/{name}/refresh start one. The POSTs need the page's own HTMX header; the job itself is in
 web/tracker_jobs.py. Thin: load in a worker thread, build the view, render. The loaders here do the SQLite and file
 I/O.
@@ -29,8 +29,10 @@ from carousearch.market.facts import fields_key
 from carousearch.market.price_ranges import (
     PriceRangeReport,
     TrackedListing,
+    excluded_listings,
     group_report,
     has_group_index,
+    listings_in_group,
     price_range_report,
 )
 from carousearch.market.tracker import latest_tracker_runs, load_tracked_listings
@@ -48,6 +50,8 @@ from carousearch.web.price_view_models import (
     UNKNOWN_TEMPLATE_MESSAGE,
     UNKNOWN_TRACKER_MESSAGE,
     TrackerActions,
+    excluded_page_view,
+    group_url,
     month_label,
     new_title_problem,
     shown_job,
@@ -161,6 +165,32 @@ async def tracker_page(
     return TEMPLATES.TemplateResponse(request, "price_tracker.html", context)
 
 
+@router.get("/prices/{name}/excluded", response_class=HTMLResponse)
+async def tracker_excluded_page(
+    request: Request, services: Services, name: TrackerName,
+    group: Annotated[str | None, Query(max_length=80)] = None,
+) -> HTMLResponse:
+    """The listings the tracker's keep rule set aside, with the value that set each aside; one group's with `group`."""
+    loaded: tuple[TrackerSpec, list[TrackedListing]] | ErrorMessage | None = None
+    if services.data_dir is not None:
+        loaded = await load_in_thread(
+            request, load_excluded_listings, services.data_dir, name, services.tracker_model, group
+        )
+    if isinstance(loaded, ErrorMessage):
+        return TEMPLATES.TemplateResponse(request, "price_excluded.html", {"error": loaded}, status_code=500)
+    if loaded is None:
+        context = {"error": UNKNOWN_TRACKER_MESSAGE}
+        return TEMPLATES.TemplateResponse(request, "price_excluded.html", context, status_code=404)
+    spec, excluded = loaded
+    group_key = group if group and has_group_index(spec) else None
+    context = {
+        "title": f"{spec.title} · {month_label(group_key)}" if group_key else spec.title,
+        "back_url": group_url(name, group_key) if group_key else tracker_url(name),
+        "view": excluded_page_view(spec, excluded),
+    }
+    return TEMPLATES.TemplateResponse(request, "price_excluded.html", context)
+
+
 @router.get("/prices/{name}/job", response_class=HTMLResponse)
 async def tracker_job_partial(request: Request, services: Services, name: TrackerName) -> HTMLResponse:
     """The job's progress while it runs, its failure once it fails; otherwise (done, or no job) an empty answer that
@@ -270,6 +300,21 @@ def load_tracker(
         report = price_range_report(spec, tracked, now)
     finished_times = [run.finished_at for run in latest_tracker_runs(connection, spec) if run.finished_at is not None]
     return LoadedTracker(report, max(finished_times, default=None), spec)
+
+
+def load_excluded_listings(
+    data_dir: Path, name: str, model_name: str, group_key: str | None = None
+) -> tuple[TrackerSpec, list[TrackedListing]] | None:
+    """The spec of the tracker with this name and the listings its keep rule set aside, one group's when the spec has
+    a group index and a group is given; None when there is no such tracker."""
+    spec = find_tracker_spec(data_dir / TRACKERS_DIR_NAME, name)
+    if spec is None:
+        return None
+    with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
+        tracked = load_tracked(connection, spec, model_name)
+    if group_key and has_group_index(spec):
+        tracked = listings_in_group(spec, tracked, group_key)
+    return spec, excluded_listings(spec, tracked)
 
 
 def load_tracked(connection: sqlite3.Connection, spec: TrackerSpec, model_name: str) -> list[TrackedListing]:

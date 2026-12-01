@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page">
+  <header class="site-header"><h1 class="brand"><a href="/">Carousearch</a></h1>
+    <nav class="site-links"><a href="/prices">Prices</a></nav></header>
+  {%- if error %}
+  {% include "partials/error.html" %}
+  {%- else %}
+  <p class="prices-back"><a href="{{ back_url }}">‹ {{ title }}</a></p>
+  <h2 class="prices-heading">Excluded <span class="muted">{{ view.count }}</span></h2>
+  <ul class="prices-posts">
+    {%- for row in view.rows %}
+    <li class="prices-post">
+      <span class="prices-post-when">{{ row.reason }}</span>
+      <span class="prices-money">{{ row.price }}</span>
+      <a href="{{ row.url }}" target="_blank" rel="noopener noreferrer">{{ row.title }}</a>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</div>
+{% endblock %}

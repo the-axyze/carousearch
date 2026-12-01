@@ -290,6 +290,77 @@ def test_a_two_field_tracker_ignores_the_group_parameter(tmp_path: Path) -> None
     assert '<a href="/prices/test-tracker/excluded">1 excluded</a>' in page
 
 
+def test_the_excluded_page_lists_the_listings_the_keep_rule_set_aside(tmp_path: Path) -> None:
+    listing_ids = seed_data_folder(tmp_path)
+    services, carousell = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices/test-tracker/excluded")
+
+    page = response.text
+    assert response.status_code == 200
+    assert '<p class="prices-back"><a href="/prices/test-tracker">‹ Test tracker</a></p>' in page
+    assert '<h2 class="prices-heading">Excluded <span class="muted">1</span></h2>' in page
+    assert page.count('<li class="prices-post"') == 1
+    assert '<span class="prices-post-when">part</span>' in page
+    assert '<span class="prices-money">S$565</span>' in page
+    assert f'{listing_ids[3]}/" target="_blank" rel="noopener noreferrer">Listing 3</a>' in page
+    assert carousell.calls == []
+
+
+def test_the_excluded_page_of_a_group_lists_only_that_groups(tmp_path: Path) -> None:
+    listing_ids = seed_data_folder(tmp_path)
+    seed_sweep_tracker(tmp_path, listing_ids)
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        item_x = client.get("/prices/sweep-tracker/excluded", params={"group": "X"}).text
+        item_y = client.get("/prices/sweep-tracker/excluded", params={"group": "Y"}).text
+
+    assert '<p class="prices-back"><a href="/prices/sweep-tracker?group=X">‹ Sweep tracker · X</a></p>' in item_x
+    assert f'{listing_ids[3]}/" target="_blank"' in item_x
+    assert '<h2 class="prices-heading">Excluded <span class="muted">0</span></h2>' in item_y
+    assert '<li class="prices-post"' not in item_y
+
+
+def test_the_excluded_page_of_an_unknown_tracker_is_404(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices/no-such-tracker/excluded")
+
+    assert response.status_code == 404
+    assert "No price tracker has that name." in response.text
+
+
+def test_the_excluded_page_escapes_a_title(tmp_path: Path) -> None:
+    listing_ids = seed_data_folder(tmp_path)
+    with closing(storage.open_database(tmp_path / DATABASE_FILE_NAME)) as connection:
+        connection.execute("UPDATE listings SET title = ? WHERE listing_id = ?", ("Listing <3>", listing_ids[3]))
+        connection.commit()
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        page = client.get("/prices/test-tracker/excluded").text
+
+    assert "Listing <3>" not in page
+    assert 'rel="noopener noreferrer">Listing &lt;3&gt;</a>' in page
+
+
+def test_a_tracker_without_a_keep_rule_excludes_nothing(tmp_path: Path) -> None:
+    seed_data_folder(tmp_path)
+    no_keep_rule = {**SPEC_VALUES, "keep": None}
+    (tmp_path / "trackers" / "test-tracker.json").write_text(json.dumps(no_keep_rule), encoding="utf-8")
+    services, _ = build_services(tmp_path)
+
+    with open_client(services) as client:
+        page = client.get("/prices/test-tracker/excluded").text
+
+    assert '<h2 class="prices-heading">Excluded <span class="muted">0</span></h2>' in page
+    assert '<li class="prices-post"' not in page
+
+
 def test_a_listing_title_is_escaped_in_the_posts(tmp_path: Path) -> None:
     listing_ids = seed_data_folder(tmp_path)
     title = 'Listing <1> "quoted"'
