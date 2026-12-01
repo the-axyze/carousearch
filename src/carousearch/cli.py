@@ -641,10 +641,16 @@ def describe_harvest_outcome(outcome: HarvestOutcome) -> str:
 
 
 def read_tracker_spec(spec_argument: str, data_dir: Path) -> TrackerSpec:
-    """A TrackerSpec from a JSON file path, or from <data dir>/trackers/<name>.json for a bare name (no .json)."""
+    """A TrackerSpec from a JSON file path, or from <data dir>/trackers/<name>.json for a bare name (no .json), whose
+    spec must then have that name, as /prices/<name> finds it. A mismatch raises ValueError (exit 2)."""
     if spec_argument.endswith(".json"):
         return load_tracker_spec(Path(spec_argument))
-    return load_tracker_spec(data_dir / TRACKERS_DIR_NAME / f"{spec_argument}.json")
+    spec = load_tracker_spec(data_dir / TRACKERS_DIR_NAME / f"{spec_argument}.json")
+    if spec.name != spec_argument:
+        raise ValueError(
+            f"the tracker spec {spec_argument}.json is named {spec.name!r}; its file must be named {spec.name}.json"
+        )
+    return spec
 
 
 def run_track_command(

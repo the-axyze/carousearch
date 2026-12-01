@@ -129,6 +129,32 @@ def test_an_unknown_spec_name_is_a_usage_error(tmp_path: Path, capsys) -> None:
     assert "could not read the tracker spec" in capsys.readouterr().err
 
 
+def test_a_bare_name_must_match_the_spec_name(tmp_path: Path, capsys) -> None:
+    (tmp_path / "trackers").mkdir()
+    (tmp_path / "trackers" / "other-name.json").write_text(json.dumps(SPEC_VALUES), encoding="utf-8")
+
+    exit_code = cli.main(
+        [*NO_WAIT, "--data-dir", str(tmp_path), "track", "--spec", "other-name", "--report-only"],
+        client_factory=client_factory_that_must_not_run,
+    )
+
+    assert exit_code == 2
+    assert "its file must be named test-tracker.json" in capsys.readouterr().err
+
+
+def test_an_explicit_path_is_not_checked_against_the_spec_name(tmp_path: Path, capsys) -> None:
+    spec_path = tmp_path / "any-file-name.json"
+    spec_path.write_text(json.dumps(SPEC_VALUES), encoding="utf-8")
+
+    exit_code = cli.main(
+        [*NO_WAIT, "--data-dir", str(tmp_path), "track", "--spec", str(spec_path), "--report-only"],
+        client_factory=client_factory_that_must_not_run,
+    )
+
+    assert exit_code == 0
+    assert capsys.readouterr().out.startswith("Test tracker\n")
+
+
 @pytest.mark.parametrize(
     ("model", "variable"), [("anthropic:claude-haiku-5-5", "ANTHROPIC_API_KEY"), ("openai:gpt-5", "OPENAI_API_KEY")]
 )

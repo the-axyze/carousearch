@@ -79,12 +79,18 @@ def load_tracker_spec(path: Path) -> TrackerSpec:
 
 
 def list_tracker_specs(directory: Path) -> list[TrackerSpec]:
-    """Every valid spec in the folder, sorted by name; an invalid file is skipped with a warning, a missing folder
-    gives an empty list."""
+    """Every valid spec in the folder, sorted by name; an invalid file, or one not named <spec name>.json, is skipped
+    with a warning, and a missing folder gives an empty list."""
     specs: list[TrackerSpec] = []
     for path in sorted(directory.glob("*.json")):
         try:
-            specs.append(load_tracker_spec(path))
+            spec = load_tracker_spec(path)
         except (ValidationError, ValueError) as error:
             logger.warning("Skipped the tracker spec %s: %s", path.name, error)
+            continue
+        if spec.name != path.stem:
+            logger.warning("Skipped the tracker spec %s: its name is %r; name the file %s.json", path.name, spec.name,
+                           spec.name)
+            continue
+        specs.append(spec)
     return sorted(specs, key=lambda spec: spec.name)

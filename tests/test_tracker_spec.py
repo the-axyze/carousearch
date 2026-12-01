@@ -115,3 +115,14 @@ def test_list_skips_an_invalid_file_with_a_warning(tmp_path, caplog):
     assert [spec.name for spec in specs] == ["alpha", "zeta"]
     assert "broken.json" in caplog.text
     assert "bad-group.json" in caplog.text
+
+
+def test_list_skips_a_file_not_named_after_its_spec(tmp_path, caplog):
+    write_spec(tmp_path, spec_values(name="alpha"))
+    (tmp_path / "other-name.json").write_text(json.dumps(spec_values(name="beta")), encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        specs = list_tracker_specs(tmp_path)
+
+    assert [spec.name for spec in specs] == ["alpha"]
+    assert "other-name.json" in caplog.text
