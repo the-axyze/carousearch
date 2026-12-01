@@ -1,7 +1,7 @@
 // Requests, debouncing and swaps are HTMX attributes in the templates. This file adds the "/", Esc and Ctrl+Enter
 // keys, the Filters | Ask switch's address, Ask's method templates, Ask's refusal messages, the Details toggle and
 // Close button, the form state that HTMX's history snapshots need, outreach's Send button count, and the price
-// chart's tooltip.
+// chart's tooltip and section chips.
 (() => {
   const askMode = () => document.getElementById("mode-ask")?.checked;
   document.addEventListener("keydown", (event) => {
@@ -109,7 +109,7 @@
     container.append(tip);
     return tip;
   };
-  // Above the dot and centred on it, kept inside the panels' box; below the dot when there is no room above.
+  // Above the dot and centred on it, kept inside the chart's frame; below the dot when there is no room above.
   const placeChartTip = (point, container) => {
     const dot = point.querySelector(".price-chart-dot").getBoundingClientRect();
     const box = container.getBoundingClientRect();
@@ -119,11 +119,11 @@
     chartTip.style.top = `${above >= 0 ? above : dot.bottom - box.top + 8}px`;
   };
   const showChartTip = (point) => {
-    const container = point.closest(".price-chart-panels");
+    const container = point.closest(".price-chart-frame");
     chartTip ??= createChartTip(container);
-    const [price, when, title, open] = chartTip.children;
+    const [price, detail, title, open] = chartTip.children;
     price.textContent = point.dataset.price;
-    when.textContent = point.dataset.when;
+    detail.textContent = point.dataset.detail;
     title.textContent = point.dataset.title;
     open.href = point.href.baseVal ?? point.getAttribute("href");
     activePoint?.classList.remove("is-active");
@@ -140,8 +140,10 @@
     activePoint = null;
     pinnedPoint = null;
   };
+  // While a dot is pinned, hover and focus leave the tooltip on it; a tap on another dot pins that one instead.
   for (const type of ["pointerover", "focusin"]) {
     document.addEventListener(type, (event) => {
+      if (pinnedPoint) return;
       const point = event.target.closest(".price-chart-point");
       if (point) showChartTip(point);
     });
@@ -165,5 +167,17 @@
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") hideChartTip();
+  });
+  // A section chip keeps that section's dots in colour and greys the others ("All" greys none). The coloured dots
+  // are moved to the end of the plot, in their order, so they are drawn and hit on top of the grey ones.
+  document.addEventListener("change", (event) => {
+    if (event.target.name !== "chart-section") return;
+    const section = event.target.value;
+    const points = event.target.closest(".price-chart").querySelectorAll(".price-chart-point");
+    for (const point of points) point.classList.toggle("is-muted", section !== "" && point.dataset.section !== section);
+    for (const point of points) {
+      if (!point.classList.contains("is-muted")) point.parentElement.append(point);
+    }
+    hideChartTip();
   });
 })();
