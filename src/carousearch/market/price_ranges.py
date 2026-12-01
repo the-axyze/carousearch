@@ -2,7 +2,7 @@
 goes out.
 
 The order of operations is fixed: de-duplicate by listing id, set aside listings not read yet, apply the keep rule
-(a null value does not match), set aside listings without a numeric price, then group by the spec's first field
+(a null value does not match), set aside listings without a price above 0, then group by the spec's first field
 (sections) and second field (ranges). The counts add up: harvested = kept + excluded + unread + unpriced. There is
 no outlier removal: the keep rule and the searches' price_min do that job, and every listing stays visible under its
 group. Statistics are market.analysis's price_stats.
@@ -55,7 +55,7 @@ class PriceRangeReport:
     kept_count: int
     excluded_count: int  # the keep rule did not match
     unread_count: int  # no facts yet
-    unpriced_count: int  # kept, but no numeric price
+    unpriced_count: int  # kept, but no price above 0
     sections: list[PriceRangeSection]
     computed_at: datetime
 
@@ -65,7 +65,7 @@ def price_range_report(spec: TrackerSpec, tracked: Sequence[TrackedListing], now
     unique = _unique_by_id(tracked)
     read = [item for item in unique if item.facts is not None]
     kept = [item for item in read if _is_kept(spec, item)]
-    priced = sorted((item for item in kept if item.row.price is not None), key=lambda item: _price(item.row))
+    priced = sorted((item for item in kept if has_price(item.row)), key=lambda item: _price(item.row))
     return PriceRangeReport(
         spec=spec,
         harvested_count=len(unique),
@@ -76,6 +76,11 @@ def price_range_report(spec: TrackerSpec, tracked: Sequence[TrackedListing], now
         sections=_sections(spec, priced),
         computed_at=now,
     )
+
+
+def has_price(row: ListingRow) -> bool:
+    """A listed price above 0: a price of 0 is not a price."""
+    return row.price is not None and row.price > 0
 
 
 def group_value(field: FieldSpec, value: Any) -> str:

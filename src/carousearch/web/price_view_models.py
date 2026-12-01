@@ -21,6 +21,7 @@ from carousearch.market.price_ranges import (
     PriceRangeSection,
     TrackedListing,
     has_group_index,
+    has_price,
     months_until,
 )
 from carousearch.market.tracker_spec import TrackerSpec, spec_name_for
@@ -184,7 +185,7 @@ def index_section_view(report: PriceRangeReport) -> SectionView:
     """One bar per group of the first field, largest first and "unknown" last, each linking to its group's page; all
     on one scale."""
     sections = sorted(report.sections, key=lambda section: (section.key == UNKNOWN_KEY, -section.stats.count))
-    stats = price_stats([row.price for section in sections for row in section.listings if row.price is not None])
+    stats = price_stats([row.price for section in sections for row in section.listings if has_price(row)])
     scale = price_scale(stats.minimum, fenced_maximum(stats))
     bars = [
         bar_row(month_label(section.key), group_url(report.spec.name, section.key), section.stats, scale)
@@ -278,8 +279,8 @@ def bar_groups(section: PriceRangeSection) -> list[BarGroup]:
 
 
 def bar_group(key: str, ranges: list[PriceRange]) -> BarGroup:
-    prices = [row.price for price_range in ranges for row in price_range.listings if row.price is not None]
-    return BarGroup(key, price_stats(prices), ranges)  # every kept listing has a price: the filter only narrows the type
+    prices = [row.price for price_range in ranges for row in price_range.listings if has_price(row)]
+    return BarGroup(key, price_stats(prices), ranges)  # every listing in a range has a price: the filter only narrows
 
 
 def bar_group_key(key: str) -> str:

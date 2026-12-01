@@ -99,6 +99,18 @@ def test_the_counts_add_up() -> None:
     assert report.computed_at == NOW
 
 
+def test_a_price_of_0_is_not_a_price() -> None:
+    items = [tracked("1", 0.0), tracked("2", 100.0), tracked("3", 0.0, kind="part")]
+
+    report = price_range_report(TWO_FIELD_SPEC, items, NOW)
+
+    assert (report.kept_count, report.excluded_count, report.unread_count, report.unpriced_count) == (1, 1, 0, 1)
+    assert report.harvested_count == (
+        report.kept_count + report.excluded_count + report.unread_count + report.unpriced_count
+    )
+    assert [row.listing_id for section in report.sections for row in section.listings] == ["2"]
+
+
 def test_a_null_value_does_not_match_the_keep_rule() -> None:
     report = price_range_report(TWO_FIELD_SPEC, [tracked("1", 100.0, kind=None)], NOW)
 

@@ -50,7 +50,7 @@
         "several_bikes",
         "not_a_bike_for_sale"
       ],
-      "hint": "one_bike_full_price: one motorcycle at its full price, even if instalments are also offered. deposit_or_placeholder_price: the listed price is only a deposit, an instalment or a placeholder. several_bikes: more than one motorcycle. not_a_bike_for_sale: wanted, rental, parts, sold."
+      "hint": "one_bike_full_price: one motorcycle at its real full price, even if instalments are also offered. deposit_or_placeholder_price: the price is a deposit, instalment or placeholder (0, 1, 123, 888). several_bikes: more than one. not_a_bike_for_sale: wanted, swap, rental, loan, parts, service, sold."
     },
     {
       "name": "model",
@@ -63,11 +63,11 @@
         "Yamaha NMAX 155",
         "Yamaha Sniper 150 (T150, Y15, Y15ZR, MX King)",
         "Yamaha Sniper 155 (T155, Y16, Y16ZR, Exciter 155)",
-        "Yamaha Spark 135 (T135, X1R, Jupiter MX)",
+        "Yamaha Spark 135 (T135, X1R, 135LC, Jupiter MX)",
         "Yamaha RXZ",
         "Yamaha RXK",
         "Yamaha FZ (FZ16, FZ-S, FZN150)",
-        "Yamaha TFX150",
+        "Yamaha TFX150 (Xabre)",
         "Yamaha YBR125",
         "Yamaha YS125",
         "Yamaha WR155R",
@@ -85,7 +85,7 @@
         "Honda CB190X",
         "Honda CBF190 (WH, F, TR)",
         "Honda CBF150",
-        "Honda RS150R (Winner 150)",
+        "Honda RS150R (FS150, Winner 150, Supra GTR 150)",
         "Honda Winner X",
         "Honda NS150XC",
         "Honda MSX125 Grom",
@@ -115,6 +115,12 @@
         "Mutt 125",
         "Yamaha Tricity",
         "Adiva AD1 200",
+        "Yamaha R125",
+        "Yamaha Cygnus",
+        "KTM Duke 125",
+        "Gilera / Piaggio Runner ST200",
+        "Suzuki VanVan 200",
+        "CFMoto Papio",
         "other"
       ],
       "hint": "The make and model of the one motorcycle offered, from the list; names in brackets are other names for the same bike. other when it is not in the list. Null when the post does not offer one motorcycle."
