@@ -223,6 +223,20 @@ def parse_listing_detail_response(response_json: Any) -> ListingDetail:
     raise CarousellSchemaError("missing key 'data.screens[].meta.default_value' holding the listing")
 
 
+def listing_status_code(response_json: Any) -> str | None:
+    """Carousell's status code of the listing in a listing-detail response ("L", "R", "S", "I", "D", ...), or None
+    when the response holds no listing object. Works on a deleted listing, which `parse_listing_detail_response`
+    cannot parse (its object holds only the status and the category)."""
+    data = response_json.get("data") if isinstance(response_json, dict) else None
+    screens = data.get("screens") if isinstance(data, dict) else None
+    for screen in screens if isinstance(screens, list) else []:
+        meta = screen.get("meta") if isinstance(screen, dict) else None
+        listing_json = meta.get("default_value") if isinstance(meta, dict) else None
+        if isinstance(listing_json, dict) and isinstance(listing_json.get("status"), str):
+            return listing_json["status"]
+    return None
+
+
 def parse_listing_detail(listing_json: dict, display_fields: dict[str, str] | None = None) -> ListingDetail:
     """Parse the listing object found at `data.screens[0].meta.default_value`; `display_fields` are its screen's."""
     listing_id = str(require_key(listing_json, "id", "listing"))

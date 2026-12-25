@@ -9,6 +9,7 @@ from carousearch.carousell.parse import (
     extract_csrf_token,
     listing_attributes,
     listing_display_fields,
+    listing_status_code,
     long_to_int,
     parse_card_timestamp,
     parse_category_filters_response,
@@ -306,6 +307,35 @@ def test_listing_detail_without_seller_raises_schema_error() -> None:
 
     with pytest.raises(CarousellSchemaError, match=rf"'listing\[{raw_listing['id']}\]\.seller'"):
         parse_listing_detail_response(response)
+
+
+def test_the_status_code_of_an_open_listing() -> None:
+    assert listing_status_code(load_json_fixture("listing_detail.json")) == "L"
+
+
+def test_the_status_code_of_a_deleted_listing_that_cannot_be_parsed() -> None:
+    response = copy.deepcopy(load_json_fixture("listing_detail.json"))
+    meta = response["data"]["screens"][0]["meta"]
+    meta["default_value"] = {"collection": meta["default_value"]["collection"], "status": "D", "id": 0}
+
+    assert listing_status_code(response) == "D"
+    with pytest.raises(CarousellSchemaError):
+        parse_listing_detail_response(response)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        {},
+        {"data": {}},
+        {"data": {"screens": []}},
+        {"data": {"screens": [{"meta": {"default_value": None}}]}},
+        {"data": {"screens": [{"meta": {"default_value": {"id": 1, "status": 7}}}]}},
+    ],
+)
+def test_a_response_without_a_listing_status_has_no_status_code(response: object) -> None:
+    assert listing_status_code(response) is None
 
 
 # --- bootstrap page and block detection -----------------------------------------
