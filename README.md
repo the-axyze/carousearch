@@ -245,7 +245,7 @@ A listing already in the table is overwritten only when its title, price or cond
 
 ### scrape
 
-Pulls every listing of one category, given its collection id, with everything the listing page shows, and checks that nothing was missed. It uses no model and filters nothing.
+Pulls every listing of one category, given its collection id, with everything the listing page shows, checks that nothing was missed, and logs what changed since the last run: new listings, price changes, edits, and listings that were reserved, sold or removed. It uses no model and filters nothing.
 
 ```
 $ carousearch scrape 1595
@@ -256,22 +256,46 @@ S$1,000 to S$1,999         341        340  differs
 S$16,000 and up            120        120
 Total                      673        672
 Listings: 672 collected of 673 reported, 1 band differs
-Details: 660 fetched, 10 already stored, 2 failed (1234567890, 1234567891)
-Wrote 670 listings to /home/you/carousearch/data/scrapes/category-1595.csv
+Details: 74 fetched, 608 already stored, 2 failed (1234567890, 1234567891), 4 deleted
+12 listings out of the search checked
+Changes since the last run
+New                 25
+Price changed       12
+Edited               7
+Now reserved         3
+Now sold             5
+Now deleted          4
+Wrote 694 listings to /home/you/carousearch/data/scrapes/category-1595.csv
+Wrote 56 changes to /home/you/carousearch/data/scrapes/category-1595-changes.csv
 ```
 
 (The numbers are made up to show the layout.) Carousell shows an exact count only below 1,000, so the category is cut into price bands until every band's count is exact; each band is then walked page by page. `Reported` is Carousell's count just before the walk, `Collected` what the walk returned. A band can differ by a few when listings are added, sold or repriced during the run; the exit code is 0 either way. A detail that fails (usually a listing removed during the run) is counted and skipped; 5 failures in a row, or a block, stop the run.
 
-The cost is about 10 count requests, one request per 48 listings and one per listing, at the usual one request a second: a category of 2,500 listings takes 45 to 60 minutes. Progress goes to stderr. If a run stops, run it again: a listing whose stored detail is younger than `--detail-max-age-hours` (default 24) is not fetched again. Cards go to the `listings` table and details to the detail cache.
+**The watch.** Three things are kept per listing and compared on every run, each on its own: its status, its price, and a hash of what the seller wrote on the page (title, description, condition, photos, deal methods, category fields). Likes, the want count and timestamps do not count as a change. The first run of a category logs every listing as new. The statuses are:
 
-The CSV file (UTF-8, one row per listing, overwritten by the next run; `--output` to write elsewhere) has these columns:
+| Status | Meaning |
+|---|---|
+| `open` | for sale |
+| `reserved`, `sold`, `inactive`, `hidden` | as Carousell marks it |
+| `deleted` | removed; Carousell returns nothing else, so the last price and page are kept |
+| `moved` | no longer in the category's search, and now listed under another category |
+| `unknown` | a Carousell status code not seen before |
+
+A listing's page is always fetched when its search card changed or shows another price than the one stored, when it is in the search but was not `open` before, and when it was `open` or `reserved` and is no longer in the search. Any other listing is fetched only when its stored detail is older than `--detail-max-age-hours` (default 168, a week), so an edit that does not show on the card, such as a new description, is found within a week. A full copy of the page is stored every time a listing changes.
+
+**Cost**, at the usual one request a second: about 10 count requests, one request per 48 listings, and one per listing fetched. A first run of 2,500 listings takes 45 to 60 minutes. A daily run after it costs a few hundred requests at most, except about once a week, when the stored details reach the age limit and are read again. Progress goes to stderr. If a run stops, run it again: except for the listings that are always fetched, details already stored are not fetched again. Changes are logged only when a run finishes.
+
+Cards go to the `listings` table, details to the detail cache, and the watch to `watched_listings` (one row per listing), `listing_versions` (the page copies) and `listing_events` (the log).
+
+**The files** (UTF-8, overwritten by the next run; `--output` to write elsewhere). `category-<id>.csv` has one row per watched listing, whatever its status, from its page as last fetched (likes and the want count are as of that fetch). `category-<id>-changes.csv` has one row per change of this run: `detected_at`, `change` (`new`, `status_changed`, `price_changed` or `edited`), `old_value` and `new_value`, then the same columns as the main file. The main file's columns:
 
 | Columns | What they hold |
 |---|---|
 | `listing_id`, `listing_url`, `title`, `description` | the listing itself |
 | `price`, `currency`, `price_display`, `original_price` | the asking price as a number and as shown; the price before a markdown |
 | `like_count`, `people_want_this` | likes; the number in Carousell's "13 people also want this!" (empty when the page does not show it) |
-| `status`, `condition`, `category_id`, `category_name` | Carousell's status code, the condition label, the listing's own category |
+| `status`, `status_updated_at` | the status from the table above; when Carousell says it last changed |
+| `condition`, `category_id`, `category_name` | the condition label, the listing's own category |
 | `created_at`, `last_modified_at`, `expires_at` | ISO 8601 times |
 | `photo_count`, `photo_urls` | the URLs joined with ` \| ` |
 | `meetup_available`, `mailing_available`, `meetup_locations` | deal methods; the location names joined with ` \| ` |
