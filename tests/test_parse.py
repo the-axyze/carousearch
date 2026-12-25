@@ -8,6 +8,7 @@ from carousearch.carousell.parse import (
     card_description_snippet,
     extract_csrf_token,
     listing_attributes,
+    listing_display_fields,
     long_to_int,
     parse_card_timestamp,
     parse_category_filters_response,
@@ -18,7 +19,13 @@ from carousearch.carousell.parse import (
     raise_if_blocked,
 )
 from carousearch.filters.payload import condition_from_code
-from carousearch.filters.schema import CategoryFilter, CategoryFilterOption, Condition, PostedOrBumpedKind
+from carousearch.filters.schema import (
+    CategoryFilter,
+    CategoryFilterOption,
+    Condition,
+    ListingDetail,
+    PostedOrBumpedKind,
+)
 
 from fixture_files import listing_cards, load_json_fixture, load_text_fixture
 
@@ -204,6 +211,44 @@ def test_listing_attributes_skip_display_text_and_values_that_are_not_text() -> 
 
     assert listing_attributes(attributes) == {"size": "M"}
     assert listing_attributes(None) == {}
+
+
+def display_field(field_name: str, default_value: object) -> dict:
+    return {"meta": {"field_name": field_name, "default_value": default_value}}
+
+
+def test_display_fields_are_the_text_values_by_field_name() -> None:
+    screen = {
+        "groups": [
+            {"fields": [display_field("field_a", " Value A "), display_field("field_list", ["Value"])]},
+            {"fields": [display_field("field_b", "Value B"), display_field("field_object", {"text": "Value"})]},
+        ]
+    }
+
+    assert listing_display_fields(screen) == {"field_a": "Value A", "field_b": "Value B"}
+
+
+def test_display_fields_skip_empty_values_and_incomplete_shapes() -> None:
+    fields = [display_field("field_none", None), display_field("field_blank", "  "), {"meta": {"default_value": "Value"}},
+              {"meta": None}, {}, "not a field"]
+
+    assert listing_display_fields({"groups": [{"fields": fields}, {}, "not a group"]}) == {}
+    assert listing_display_fields({"groups": None}) == {}
+    assert listing_display_fields({}) == {}
+
+
+def test_listing_detail_carries_the_display_fields_of_its_screen() -> None:
+    response = copy.deepcopy(load_json_fixture("listing_detail.json"))
+    response["data"]["screens"][0]["groups"] = [{"fields": [display_field("field_a", "Value A")]}]
+
+    assert parse_listing_detail_response(response).display_fields == {"field_a": "Value A"}
+
+
+def test_a_detail_saved_without_display_fields_still_loads() -> None:
+    saved = parse_listing_detail_response(load_json_fixture("listing_detail.json")).model_dump(mode="json")
+    del saved["display_fields"]
+
+    assert ListingDetail.model_validate(saved).display_fields == {}
 
 
 def test_a_search_card_carries_its_description_snippet() -> None:

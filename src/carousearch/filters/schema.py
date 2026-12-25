@@ -191,6 +191,10 @@ class ListingDetail(Listing):
     # The structured fields the seller filled in for this category, by Carousell's field name, as displayed
     # (e.g. {"<field_name>": "<value>"}); empty in details cached before 2026-10-28.
     attributes: dict[str, str] = Field(default_factory=dict)
+    # What the listing page shows per Carousell field name, as text, e.g. {"<field_name>": "<text shown>"}: the
+    # seller-entered category fields and Carousell's own lines (such as how many people want the listing). Empty in
+    # details cached before 2026-12-26.
+    display_fields: dict[str, str] = Field(default_factory=dict)
 
 
 class CategoryFilterOption(BaseModel):
