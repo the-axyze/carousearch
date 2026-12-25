@@ -49,6 +49,7 @@ from carousearch.config import (
     DEFAULT_ENV_FILE,
     DEFAULT_MCP_HTTP_PORT,
     SCRAPES_FOLDER_NAME,
+    STATISTICS_FOLDER_NAME,
     TELEGRAM_BOT_TOKEN_VARIABLE,
     TELEGRAM_OWNER_ID_VARIABLE,
     TRACKER_MODEL_VARIABLE,
@@ -84,6 +85,7 @@ from carousearch.market.price_range_render import (
     render_price_ranges_text,
 )
 from carousearch.market.price_ranges import price_range_report
+from carousearch.market.price_statistics import group_statistics, write_statistics_csv
 from carousearch.market.render import render_analysis_json, render_analysis_text
 from carousearch.market.scrape_export import write_changes_csv, write_listings_csv
 from carousearch.market.scrape_report import render_scrape_report
@@ -717,9 +719,10 @@ def run_track_command(
     errors: TextIO,
     extractor: FactExtractor | None = None,
 ) -> int:
-    """Refresh the tracker (harvest, read new or changed listings with the tracker's model), then print the refresh
-    line, the report and the model's cost (or the report JSON). `extractor` replaces the model (tests); without it,
-    the model's provider key must be set."""
+    """Refresh the tracker (harvest, read new or changed listings with the tracker's model), store its price statistics
+    and write them to <data dir>/statistics/<tracker name>.csv, then print the refresh line, the report, the model's
+    cost and the file's path (or the report JSON). `extractor` replaces the model (tests); without it, the model's
+    provider key must be set."""
     missing_key = settings.missing_key_variable()
     if extractor is None and missing_key:
         print(describe_missing_tracker_key(settings.model, missing_key), file=errors)
@@ -742,16 +745,22 @@ def run_track_command(
         ):
             refresh = asyncio.run(refresh_tracker(client, connection, spec, worker, _now))
             tracked = load_tracked_listings(connection, spec, fields_key(spec.fields, worker.model_name))
+            now = _now()
+            statistics = group_statistics(spec, tracked)
+            storage.save_price_statistics(connection, spec.name, now, statistics)
     except UserError as error:  # e.g. a provider Pydantic AI does not know
         print(f"error: {error}", file=errors)
         return EXIT_USAGE_ERROR
-    report = price_range_report(spec, tracked, _now())
+    statistics_path = data_dir / STATISTICS_FOLDER_NAME / f"{spec.name}.csv"
+    write_statistics_csv(statistics_path, spec, now, statistics)
+    report = price_range_report(spec, tracked, now)
     if as_json:
         print(render_price_ranges_json(report), file=output)
         return EXIT_OK
     print(describe_tracker_refresh(refresh), file=output)
     print(render_price_ranges_text(report), file=output)
     print(format_cost_line(ledger.report()), file=output)
+    print(f"Wrote {len(statistics)} price statistics groups to {statistics_path}", file=output)
     return EXIT_OK
 
 
