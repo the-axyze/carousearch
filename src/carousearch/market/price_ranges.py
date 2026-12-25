@@ -62,9 +62,9 @@ class PriceRangeReport:
 
 def price_range_report(spec: TrackerSpec, tracked: Sequence[TrackedListing], now: datetime) -> PriceRangeReport:
     """Group the kept, priced listings by the spec's group_by fields and compute each group's price statistics."""
-    unique = _unique_by_id(tracked)
+    unique = unique_by_id(tracked)
     read = [item for item in unique if item.facts is not None]
-    kept = [item for item in read if _is_kept(spec, item)]
+    kept = [item for item in read if is_kept(spec, item)]
     priced = sorted((item for item in kept if has_price(item.row)), key=lambda item: _price(item.row))
     return PriceRangeReport(
         spec=spec,
@@ -78,9 +78,33 @@ def price_range_report(spec: TrackerSpec, tracked: Sequence[TrackedListing], now
     )
 
 
+def unique_by_id(tracked: Sequence[TrackedListing]) -> list[TrackedListing]:
+    """The listings with each id once, first occurrence first."""
+    seen_ids: set[str] = set()
+    unique: list[TrackedListing] = []
+    for item in tracked:
+        if item.row.listing_id not in seen_ids:
+            seen_ids.add(item.row.listing_id)
+            unique.append(item)
+    return unique
+
+
+def is_kept(spec: TrackerSpec, item: TrackedListing) -> bool:
+    """Whether the keep rule matches the listing (a null value does not); every listing without a rule."""
+    if spec.keep is None:
+        return True
+    value = (item.facts or {}).get(spec.keep.field)
+    return value is not None and value in spec.keep.values
+
+
 def has_price(row: ListingRow) -> bool:
     """A listed price above 0: a price of 0 is not a price."""
     return row.price is not None and row.price > 0
+
+
+def spec_field(spec: TrackerSpec, name: str) -> FieldSpec:
+    """The spec's field with this name."""
+    return next(field for field in spec.fields if field.name == name)
 
 
 def group_value(field: FieldSpec, value: Any) -> str:
@@ -102,7 +126,7 @@ def has_group_index(spec: TrackerSpec) -> bool:
 
 def listings_in_group(spec: TrackerSpec, tracked: Sequence[TrackedListing], group_key: str) -> list[TrackedListing]:
     """The read listings whose value of the first group_by field falls in `group_key`."""
-    field = _field(spec, spec.group_by[0])
+    field = spec_field(spec, spec.group_by[0])
     return [
         item
         for item in tracked
@@ -124,9 +148,9 @@ def excluded_listings(spec: TrackerSpec, tracked: Sequence[TrackedListing]) -> l
     and then by price (no price last). Empty without a keep rule."""
     if spec.keep is None:
         return []
-    read = [item for item in _unique_by_id(tracked) if item.facts is not None]
-    excluded = sorted((item for item in read if not _is_kept(spec, item)), key=_price_order)
-    return [item for _, members in _grouped(_field(spec, spec.keep.field), excluded) for item in members]
+    read = [item for item in unique_by_id(tracked) if item.facts is not None]
+    excluded = sorted((item for item in read if not is_kept(spec, item)), key=_price_order)
+    return [item for _, members in _grouped(spec_field(spec, spec.keep.field), excluded) for item in members]
 
 
 def months_until(month_key: str, now: datetime) -> int | None:
@@ -140,7 +164,7 @@ def months_until(month_key: str, now: datetime) -> int | None:
 
 
 def _sections(spec: TrackerSpec, priced: list[TrackedListing]) -> list[PriceRangeSection]:
-    section_field, *range_fields = [_field(spec, name) for name in spec.group_by]
+    section_field, *range_fields = [spec_field(spec, name) for name in spec.group_by]
     sections: list[PriceRangeSection] = []
     for key, members in _grouped(section_field, priced):
         ranges: list[PriceRange] = []
@@ -162,27 +186,6 @@ def _grouped(field: FieldSpec, items: list[TrackedListing]) -> list[tuple[str, l
     for item in items:
         groups.setdefault(group_value(field, (item.facts or {}).get(field.name)), []).append(item)
     return [(key, groups[key]) for key in sorted(groups, key=lambda key: (key == UNKNOWN_KEY, key))]
-
-
-def _is_kept(spec: TrackerSpec, item: TrackedListing) -> bool:
-    if spec.keep is None:
-        return True
-    value = (item.facts or {}).get(spec.keep.field)
-    return value is not None and value in spec.keep.values
-
-
-def _field(spec: TrackerSpec, name: str) -> FieldSpec:
-    return next(field for field in spec.fields if field.name == name)
-
-
-def _unique_by_id(tracked: Sequence[TrackedListing]) -> list[TrackedListing]:
-    seen_ids: set[str] = set()
-    unique: list[TrackedListing] = []
-    for item in tracked:
-        if item.row.listing_id not in seen_ids:
-            seen_ids.add(item.row.listing_id)
-            unique.append(item)
-    return unique
 
 
 def _price_order(item: TrackedListing) -> tuple[bool, float]:
