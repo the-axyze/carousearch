@@ -85,7 +85,7 @@ from carousearch.market.price_range_render import (
 )
 from carousearch.market.price_ranges import price_range_report
 from carousearch.market.render import render_analysis_json, render_analysis_text
-from carousearch.market.scrape_export import write_listings_csv
+from carousearch.market.scrape_export import write_changes_csv, write_listings_csv
 from carousearch.market.scrape_report import render_scrape_report
 from carousearch.market.tracker import FactExtractor, load_tracked_listings, refresh_tracker
 from carousearch.market.tracker_spec import TRACKERS_DIR_NAME, TrackerSpec, load_tracker_spec
@@ -298,7 +298,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "scrape", help="pull every listing of one category, with its details, into the database and a CSV file"
     )
     scrape.add_argument("category", help="Carousell collection id, e.g. 5707")
-    scrape.add_argument("--detail-max-age-hours", type=float, default=24,
+    scrape.add_argument("--detail-max-age-hours", type=float, default=168,
                         help="do not fetch a listing again when its stored detail is younger than this "
                              "(default %(default)s)")
     scrape.add_argument("--output", type=Path, help="CSV file to write (default <data dir>/scrapes/category-<id>.csv)")
@@ -639,25 +639,24 @@ def run_scrape_command(
     output: TextIO,
     errors: TextIO,
 ) -> int:
-    """Scrape the category, print the completeness report and write the CSV. Progress goes to `errors`: one line
-    when the ids are in, then one per 100 details."""
+    """Scrape the category, print the report and write two CSV files: every watched listing, and beside it this run's
+    changes. Progress goes to `errors`: one line when the ids are in, then one per 100 details."""
 
     def print_progress(handled: int, total: int) -> None:
         if handled == 1:
-            print(f"{total:,} listing ids collected; fetching their details", file=errors)
+            print(f"{total:,} listings to check; fetching their pages", file=errors)
         if handled % DETAILS_PER_PROGRESS_LINE == 0:
             print(f"{handled:,} of {total:,} details done", file=errors)
 
     with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
         scrape = scrape_category(client, connection, category_id, detail_max_age, _now, print_progress)
-        stored = [
-            storage.load_cached_listing_detail(connection, listing_id, _now(), timedelta.max)
-            for listing_id in scrape.listing_ids
-        ]
-    details = [detail for detail in stored if detail is not None]  # a detail that failed may never have been stored
+        listings = storage.load_watched_listing_details(connection, category_id)
+    changes_path = output_path.with_name(f"{output_path.stem}-changes.csv")
     print(render_scrape_report(scrape), file=output)
-    write_listings_csv(output_path, details)
-    print(f"Wrote {len(details):,} listings to {output_path}", file=output)
+    write_listings_csv(output_path, listings)
+    print(f"Wrote {len(listings):,} listings to {output_path}", file=output)
+    write_changes_csv(changes_path, scrape.events, listings)
+    print(f"Wrote {len(scrape.events):,} changes to {changes_path}", file=output)
     return EXIT_OK
 
 

@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 
 from carousearch import cli
-from carousearch.market.scrape_export import FIXED_COLUMNS
+from carousearch.market.scrape_export import CHANGE_COLUMNS, FIXED_COLUMNS
 
 from fake_carousell import FakeCarousell
 from scrape_examples import blocked_responses, count_response, detail_response, walk_response
@@ -29,6 +29,7 @@ def test_a_small_category_end_to_end(tmp_path: Path, capsys) -> None:
 
     captured = capsys.readouterr()
     csv_path = tmp_path / "scrapes" / "category-1234.csv"
+    changes_path = tmp_path / "scrapes" / "category-1234-changes.csv"
     assert exit_code == cli.EXIT_OK
     assert captured.out.splitlines() == [
         "Category 1234",
@@ -37,12 +38,20 @@ def test_a_small_category_end_to_end(tmp_path: Path, capsys) -> None:
         "Total                        2          2",
         "Listings: 2 collected of 2 reported, complete, every band matches",
         "Details: 2 fetched, 0 already stored, 0 failed",
+        "Changes since the last run",
+        "New                  2",
         f"Wrote 2 listings to {csv_path}",
+        f"Wrote 2 changes to {changes_path}",
     ]
-    assert captured.err.splitlines() == ["2 listing ids collected; fetching their details"]
+    assert captured.err.splitlines() == ["2 listings to check; fetching their pages"]
     rows = read_csv(csv_path)
     assert list(rows[0]) == list(FIXED_COLUMNS)
-    assert [row["listing_id"] for row in rows] == ["1", "2"]
+    assert [(row["listing_id"], row["status"]) for row in rows] == [("1", "open"), ("2", "open")]
+    changes = read_csv(changes_path)
+    assert list(changes[0]) == [*CHANGE_COLUMNS, *FIXED_COLUMNS]
+    assert [(row["listing_id"], row["change"], row["new_value"]) for row in changes] == [
+        ("1", "new", "open"), ("2", "new", "open"),
+    ]
 
 
 def test_progress_is_printed_every_so_many_details(tmp_path: Path, capsys, monkeypatch) -> None:
@@ -59,6 +68,7 @@ def test_the_output_option_names_the_csv_file(tmp_path: Path, capsys) -> None:
     assert run_scrape(["1234", "--output", str(csv_path)], small_category(), tmp_path) == cli.EXIT_OK
 
     assert len(read_csv(csv_path)) == 2
+    assert len(read_csv(csv_path.with_name("listings-changes.csv"))) == 2
     assert not (tmp_path / "scrapes").exists()
 
 
@@ -82,14 +92,35 @@ def test_a_category_that_is_not_a_number_is_a_usage_error(tmp_path: Path, capsys
     assert carousell.requests == []
 
 
-def test_a_second_run_fetches_no_detail_again(tmp_path: Path, capsys) -> None:
+def test_a_second_identical_run_fetches_no_detail_and_finds_no_change(tmp_path: Path, capsys) -> None:
     run_scrape(["1234"], small_category(), tmp_path)
     second = FakeCarousell([count_response(2), walk_response(["1", "2"])])
 
     assert run_scrape(["1234"], second, tmp_path) == cli.EXIT_OK
 
     assert len(second.api_requests) == 2  # the count and the walk
-    assert "Details: 0 fetched, 2 already stored, 0 failed" in capsys.readouterr().out
+    report = capsys.readouterr().out
+    assert "Details: 0 fetched, 2 already stored, 0 failed" in report
+    assert "Changes since the last run: none" in report
+    changes_text = (tmp_path / "scrapes" / "category-1234-changes.csv").read_text(encoding="utf-8-sig")
+    assert changes_text.splitlines() == [",".join([*CHANGE_COLUMNS, *FIXED_COLUMNS])]
+
+
+def test_a_sold_listing_stays_in_the_main_file(tmp_path: Path, capsys) -> None:
+    run_scrape(["1234"], small_category(), tmp_path)
+    second = FakeCarousell([count_response(1), walk_response(["1"]), detail_response("2", status="S")])
+
+    assert run_scrape(["1234"], second, tmp_path) == cli.EXIT_OK
+
+    report = capsys.readouterr().out
+    assert "1 listings out of the search checked" in report
+    assert "Now sold             1" in report
+    rows = read_csv(tmp_path / "scrapes" / "category-1234.csv")
+    assert [(row["listing_id"], row["status"]) for row in rows] == [("1", "open"), ("2", "sold")]
+    [change] = read_csv(tmp_path / "scrapes" / "category-1234-changes.csv")
+    assert (change["listing_id"], change["change"], change["old_value"], change["new_value"]) == (
+        "2", "status_changed", "open", "sold",
+    )
 
 
 def test_a_challenge_stops_the_command(tmp_path: Path, capsys) -> None:

@@ -485,3 +485,20 @@ Made while planning `carousearch scrape` ([CATEGORY_SCRAPE_PLAN.md](CATEGORY_SCR
 | `popular_listing_nudge` is the "people want this" number | on 3 of 4 sampled listings (`"2 people also want this!"`, `"9 …"`, `"13 …"`); absent on the fourth |
 | Likes are the same on the card and the detail | 362 / 362, 342 / 342, 228 / 228 |
 | `offer_count` and `comments_count` carry nothing | 0 on listings with 228 to 362 likes; `offer_count` is only in the HTML page |
+
+---
+
+## 12. Listings that left the search (2026-12-26)
+
+Measured while planning the category watch ([LISTING_WATCH_PLAN.md](LISTING_WATCH_PLAN.md)), from a scrape of collection 1595 and an earlier sweep of 2026-12-01.
+
+| Fact | Evidence |
+|---|---|
+| Only open listings are in search results | all 2,495 listings scraped today have status `L` except one `I` |
+| A listing that left the search still answers the detail request | 15 of the 710 listings gone since 2026-12-01 were fetched: 6 `D`, 4 `S`, 3 `I`, 2 `R` |
+| Status codes | `L` open, `R` reserved, `S` sold, `I` inactive, `D` deleted, `H` hidden (seen once on 2026-12-01) |
+| `R`, `S` and `I` keep the whole listing | title, price, description, photos, seller; `status_updated` is when the status changed (a sold listing: `2026-12-03T07:46:44Z`) |
+| `D` is emptied | the listing object holds only `collection` and `status`; `id` is 0, there is no `seller`. `parse_listing_detail_response` raises `CarousellSchemaError` on it |
+| The search card carries what the existing card hash covers | title, price, condition (`market.hashing.listing_content_hash`); 289 such changes were logged today against 2026-12-01 |
+| A description-only edit does not show on this category's cards | the card's text lines are the title, the price and the make |
+| Churn | between 2026-12-01 and 2026-12-26: 710 listings gone, 630 new, 1,865 in both |

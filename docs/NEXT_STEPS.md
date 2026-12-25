@@ -473,8 +473,18 @@ The data is ready: each sent `outreach_messages` row has its `chat_url` and empt
 
 **Not built.**
 - Likes and want counts over time (needs a snapshot per run; today a rerun overwrites the stored detail).
-- Sold detection.
+- Sold detection (built since, section 4.12).
 - A schedule.
+
+### 4.12 Listing watch (built 2026-12-26, branch feature/listing-watch)
+
+**What exists.** Built to [LISTING_WATCH_PLAN.md](LISTING_WATCH_PLAN.md): every `carousearch scrape` run compares each listing with the last run. `market/listing_watch.py` (pure) names the statuses, classifies the changes (`new`, `status_changed`, `price_changed`, `edited`) and picks the listings to fetch whatever their age; `market/category_scrape.py` fetches the listings that left the search and records the changes; `storage.py` holds `watched_listings`, `listing_versions` and `listing_events` (`load_latest_listing_events` returns the latest run's changes, for a next step to act on); the report counts the changes and a second CSV file lists them. 1580 offline tests pass (1485 before). The first watched scrape is still to be run, by the orchestrating session.
+
+**Not built.**
+- Likes and want counts over time.
+- A schedule.
+- Backfilling listings that left before the first watched run: the watch starts with that run.
+- The market price table that will read `watched_listings`.
 
 ## 5. Open questions for the owner
 
