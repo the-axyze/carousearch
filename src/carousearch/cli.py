@@ -1,5 +1,5 @@
-"""The `carousearch` command line: search, listing, harvest, analyze, track, canary, capture-fixtures, bot, whoami,
-web, mcp, ask, eval, account (login, status) and outreach (draft, send, list)."""
+"""The `carousearch` command line: search, listing, harvest, scrape, analyze, track, canary, capture-fixtures, bot,
+whoami, web, mcp, ask, eval, account (login, status) and outreach (draft, send, list)."""
 
 import argparse
 import asyncio
@@ -48,6 +48,7 @@ from carousearch.config import (
     DATABASE_FILE_NAME,
     DEFAULT_ENV_FILE,
     DEFAULT_MCP_HTTP_PORT,
+    SCRAPES_FOLDER_NAME,
     TELEGRAM_BOT_TOKEN_VARIABLE,
     TELEGRAM_OWNER_ID_VARIABLE,
     TRACKER_MODEL_VARIABLE,
@@ -73,6 +74,7 @@ from carousearch.language_models import (
     parse_model_name,
 )
 from carousearch.market.analysis import AnalysisSpec, analyse
+from carousearch.market.category_scrape import scrape_category
 from carousearch.market.facts import fields_key
 from carousearch.market.harvest import DEFAULT_REUSE_WINDOW, HarvestOutcome, harvest
 from carousearch.market.limits import HarvestLimits
@@ -83,6 +85,8 @@ from carousearch.market.price_range_render import (
 )
 from carousearch.market.price_ranges import price_range_report
 from carousearch.market.render import render_analysis_json, render_analysis_text
+from carousearch.market.scrape_export import write_listings_csv
+from carousearch.market.scrape_report import render_scrape_report
 from carousearch.market.tracker import FactExtractor, load_tracked_listings, refresh_tracker
 from carousearch.market.tracker_spec import TRACKERS_DIR_NAME, TrackerSpec, load_tracker_spec
 from carousearch.outreach.browser import BrowserError
@@ -141,6 +145,7 @@ CONDITION_GROUPS: dict[str, list[Condition]] = {
 }
 
 PLAN_FILE_NAME = "plan.json"  # what `ask --plan-only` saves in its run folder
+DETAILS_PER_PROGRESS_LINE = 100  # `scrape` reports its progress this often
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -185,6 +190,15 @@ def main(
             limits = HarvestLimits(max_pages=arguments.max_pages, max_age_days=arguments.max_age_days)
             with client_factory(rate_limiter) as client:
                 return run_harvest_command(client, request, limits, _reuse_window(arguments), data_dir, sys.stdout)
+        if arguments.command == "scrape":
+            category_id = arguments.category
+            SearchRequest(category=category_id)  # rejects a category that is not a collection id, before any request
+            detail_max_age = timedelta(hours=arguments.detail_max_age_hours)
+            output_path = arguments.output or data_dir / SCRAPES_FOLDER_NAME / f"category-{category_id}.csv"
+            with client_factory(rate_limiter) as client:
+                return run_scrape_command(
+                    client, category_id, detail_max_age, output_path, data_dir, sys.stdout, sys.stderr
+                )
         if arguments.command == "analyze":
             spec = read_analysis_spec(arguments.spec)
             with client_factory(rate_limiter) as client:
@@ -279,6 +293,15 @@ def build_argument_parser() -> argparse.ArgumentParser:
     harvest_parser.add_argument("--max-pages", type=int, default=10, help="pages to fetch at most (default %(default)s)")
     harvest_parser.add_argument("--max-age-days", type=int, help="with --sort recent: stop once listings are older than this")
     harvest_parser.add_argument("--no-reuse", action="store_true", help="scrape even if the same search ran recently")
+
+    scrape = commands.add_parser(
+        "scrape", help="pull every listing of one category, with its details, into the database and a CSV file"
+    )
+    scrape.add_argument("category", help="Carousell collection id, e.g. 5707")
+    scrape.add_argument("--detail-max-age-hours", type=float, default=24,
+                        help="do not fetch a listing again when its stored detail is younger than this "
+                             "(default %(default)s)")
+    scrape.add_argument("--output", type=Path, help="CSV file to write (default <data dir>/scrapes/category-<id>.csv)")
 
     analyze = commands.add_parser("analyze", help="harvest the searches in an analysis spec and print price statistics")
     analyze.add_argument("--spec", required=True, help="path to an AnalysisSpec JSON file, or - for stdin")
@@ -604,6 +627,37 @@ def run_harvest_command(
     with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
         outcome = harvest(client, connection, request, limits, _now, reuse_within)
     print(describe_harvest_outcome(outcome), file=output)
+    return EXIT_OK
+
+
+def run_scrape_command(
+    client: CarousellClient,
+    category_id: str,
+    detail_max_age: timedelta,
+    output_path: Path,
+    data_dir: Path,
+    output: TextIO,
+    errors: TextIO,
+) -> int:
+    """Scrape the category, print the completeness report and write the CSV. Progress goes to `errors`: one line
+    when the ids are in, then one per 100 details."""
+
+    def print_progress(handled: int, total: int) -> None:
+        if handled == 1:
+            print(f"{total:,} listing ids collected; fetching their details", file=errors)
+        if handled % DETAILS_PER_PROGRESS_LINE == 0:
+            print(f"{handled:,} of {total:,} details done", file=errors)
+
+    with closing(storage.open_database(data_dir / DATABASE_FILE_NAME)) as connection:
+        scrape = scrape_category(client, connection, category_id, detail_max_age, _now, print_progress)
+        stored = [
+            storage.load_cached_listing_detail(connection, listing_id, _now(), timedelta.max)
+            for listing_id in scrape.listing_ids
+        ]
+    details = [detail for detail in stored if detail is not None]  # a detail that failed may never have been stored
+    print(render_scrape_report(scrape), file=output)
+    write_listings_csv(output_path, details)
+    print(f"Wrote {len(details):,} listings to {output_path}", file=output)
     return EXIT_OK
 
 
