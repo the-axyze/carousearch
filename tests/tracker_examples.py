@@ -4,6 +4,8 @@ answers for the fakes, a scripted tracker model and the web services a tracker j
 import copy
 import json
 import re
+import sqlite3
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,9 @@ from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from carousearch import storage
+from carousearch.carousell.parse import parse_listing_detail_response, parse_search_response
+from carousearch.market.listing_watch import ListingStatus, WatchedListing, observe_listing
 from carousearch.market.tracker_spec import TrackerSpec
 from carousearch.screening.pipeline import ScreeningServices
 from carousearch.web.services import WebServices
@@ -40,6 +45,7 @@ TEMPLATE_VALUES: dict[str, Any] = {  # tests/test_web_prices.py's SPEC_VALUES, w
     "group_by": ["variant", "expiry"],
 }
 TEMPLATE = TrackerSpec.model_validate(TEMPLATE_VALUES)
+WATCHED_CATEGORY = "1234"
 
 
 def drafted_fields(**changes: dict[str, Any]) -> list[dict[str, Any]]:
@@ -111,3 +117,28 @@ def seed_template(data_dir: Path) -> None:
     """Only the template's spec file: every harvest goes through the fake."""
     (data_dir / "trackers").mkdir(parents=True)
     (data_dir / "trackers" / "test-tracker.json").write_text(json.dumps(TEMPLATE_VALUES), encoding="utf-8")
+
+
+def seed_watched_listings(
+    connection: sqlite3.Connection,
+    listing_ids: Sequence[str],
+    checked_at: datetime,
+    status: ListingStatus = ListingStatus.OPEN,
+    price: float = 100.0,
+) -> None:
+    """What a scrape of WATCHED_CATEGORY stores for each listing: its card, its page, a version and its watch row."""
+    card = parse_search_response(load_json_fixture("search_price_condition.json")).listings[0]
+    page = parse_listing_detail_response(load_json_fixture("listing_detail.json"))
+    for listing_id in listing_ids:
+        changes = {"id": listing_id, "title": f"Listing {listing_id}", "price": price}
+        detail = page.model_copy(update={**changes, "description": f"Description of {listing_id}"})
+        observation = observe_listing(WATCHED_CATEGORY, detail, in_search=True)
+        storage.upsert_listings(connection, [card.model_copy(update=changes)], checked_at)
+        storage.cache_listing_detail(connection, detail, checked_at)
+        with connection:
+            storage.add_listing_version(connection, observation, detail, checked_at)
+            storage.save_watched_listing(
+                connection,
+                WatchedListing(WATCHED_CATEGORY, listing_id, status, price, observation.content_hash, checked_at,
+                               checked_at),
+            )

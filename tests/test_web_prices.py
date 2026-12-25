@@ -48,6 +48,7 @@ from carousearch.web.tracker_jobs import JobStage, TrackerJob
 from carousearch.web.view_models import ErrorMessage
 
 from fixture_files import load_json_fixture
+from tracker_examples import WATCHED_CATEGORY, seed_watched_listings
 
 NOW = datetime(2026, 12, 1, 2, 5, tzinfo=UTC)  # 10:05 in Singapore
 HARVESTED_AT = NOW - timedelta(hours=1)  # 09:05 in Singapore
@@ -195,6 +196,22 @@ def test_the_report_page_shows_the_largest_section_with_bars_and_posts(tmp_path:
         assert f'{listing_id}/" target="_blank" rel="noopener noreferrer"' in page
     assert f"{listing_ids[2]}/" not in page
     assert "S$579" in page
+    assert carousell.calls == []
+
+
+def test_a_watched_trackers_page_shows_when_its_category_was_last_checked(tmp_path: Path) -> None:
+    values = {**SPEC_VALUES, "name": "watched-tracker", "searches": [], "watched_category": WATCHED_CATEGORY}
+    (tmp_path / "trackers").mkdir()
+    (tmp_path / "trackers" / "watched-tracker.json").write_text(json.dumps(values), encoding="utf-8")
+    with closing(storage.open_database(tmp_path / DATABASE_FILE_NAME)) as connection:
+        seed_watched_listings(connection, ["1", "2"], HARVESTED_AT)
+    services, carousell = build_services(tmp_path)
+
+    with open_client(services) as client:
+        response = client.get("/prices/watched-tracker")
+
+    assert response.status_code == 200
+    assert "2 not read yet · updated 1 Dec 09:05" in response.text
     assert carousell.calls == []
 
 
