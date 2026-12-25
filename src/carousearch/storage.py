@@ -12,6 +12,10 @@ per Carousell listing, overwritten in place, plus a log of content changes and o
 is never resolved twice for the same search. `judgement_cache` holds the agent's judge-tool verdicts per listing,
 criterion and worker model, so the same question is never asked of the model twice. `listing_facts` holds the
 fields a price tracker read from each listing, per set of field specs and worker model (`market.facts.fields_key`).
+
+The category watch tables hold what `market.listing_watch` decides: `watched_listings` one row per listing of a
+scraped category with its state when last checked, `listing_versions` a full copy of a listing's page for every change,
+and `listing_events` the log of the changes.
 """
 
 import json
@@ -25,6 +29,13 @@ from typing import Any
 from carousearch.filters.schema import Condition, Listing, ListingDetail, PostedOrBumpedKind, SearchRequest
 from carousearch.market.hashing import listing_content_hash
 from carousearch.market.limits import HarvestLimits
+from carousearch.market.listing_watch import (
+    ChangeKind,
+    ListingEvent,
+    ListingObservation,
+    ListingStatus,
+    WatchedListing,
+)
 from carousearch.screening.models import ResolvedPrice
 
 SCHEMA = """
@@ -119,6 +130,36 @@ CREATE TABLE IF NOT EXISTS listing_facts (
     extracted_at TEXT NOT NULL,
     PRIMARY KEY (listing_id, fields_key)
 );
+CREATE TABLE IF NOT EXISTS watched_listings (
+    category_id     TEXT NOT NULL,   -- the category whose scrape watches the listing
+    listing_id      TEXT NOT NULL,
+    status          TEXT NOT NULL,   -- market.listing_watch.ListingStatus
+    price           REAL,
+    content_hash    TEXT NOT NULL,   -- market.hashing.listing_page_hash; "" for a listing never seen with a page
+    first_seen_at   TEXT NOT NULL,
+    last_checked_at TEXT NOT NULL,
+    PRIMARY KEY (category_id, listing_id)
+);
+CREATE TABLE IF NOT EXISTS listing_versions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    listing_id   TEXT NOT NULL,
+    captured_at  TEXT NOT NULL,
+    status       TEXT NOT NULL,
+    price        REAL,
+    content_hash TEXT NOT NULL,
+    detail_json  TEXT NOT NULL       -- the ListingDetail as fetched
+);
+CREATE INDEX IF NOT EXISTS listing_versions_by_listing ON listing_versions (listing_id, id);
+CREATE TABLE IF NOT EXISTS listing_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    category_id TEXT NOT NULL,
+    listing_id  TEXT NOT NULL,
+    detected_at TEXT NOT NULL,       -- the same for every event of one run
+    kind        TEXT NOT NULL,       -- market.listing_watch.ChangeKind
+    old_value   TEXT,
+    new_value   TEXT
+);
+CREATE INDEX IF NOT EXISTS listing_events_by_category ON listing_events (category_id, detected_at);
 """
 
 # SQLite limits the number of `?` parameters in one statement; stay well under the oldest default (999).
@@ -373,6 +414,132 @@ def load_listing_facts(
         ):
             facts_by_id[row[0]] = ListingFacts(row[0], json.loads(row[1]), from_text(row[2]))
     return facts_by_id
+
+
+# --- category watch ---------------------------------------------------------
+# The write functions open no transaction of their own: the caller wraps a whole run in one.
+
+_WATCHED_LISTING_COLUMNS = "category_id, listing_id, status, price, content_hash, first_seen_at, last_checked_at"
+
+
+def load_watched_listings(connection: sqlite3.Connection, category_id: str) -> dict[str, WatchedListing]:
+    """Every watched listing of the category, by listing id."""
+    rows = connection.execute(
+        f"SELECT {_WATCHED_LISTING_COLUMNS} FROM watched_listings WHERE category_id = ?", (category_id,)
+    )
+    return {row[1]: _watched_listing_from_tuple(row) for row in rows}
+
+
+def save_watched_listing(connection: sqlite3.Connection, watched: WatchedListing) -> None:
+    """Insert or replace the row (no transaction of its own)."""
+    connection.execute(
+        f"INSERT OR REPLACE INTO watched_listings ({_WATCHED_LISTING_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            watched.category_id,
+            watched.listing_id,
+            watched.status.value,
+            watched.price,
+            watched.content_hash,
+            to_text(watched.first_seen_at),
+            to_text(watched.last_checked_at),
+        ),
+    )
+
+
+def add_listing_version(
+    connection: sqlite3.Connection, observation: ListingObservation, detail: ListingDetail, captured_at: datetime
+) -> None:
+    """Append a full copy of a listing's page (no transaction of its own)."""
+    connection.execute(
+        """
+        INSERT INTO listing_versions (listing_id, captured_at, status, price, content_hash, detail_json)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            observation.listing_id,
+            to_text(captured_at),
+            observation.status.value,
+            observation.price,
+            observation.content_hash,
+            detail.model_dump_json(),
+        ),
+    )
+
+
+def add_listing_events(connection: sqlite3.Connection, events: Sequence[ListingEvent]) -> None:
+    """Append events to the log, in the order given (no transaction of its own)."""
+    connection.executemany(
+        """
+        INSERT INTO listing_events (category_id, listing_id, detected_at, kind, old_value, new_value)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                event.category_id,
+                event.listing_id,
+                to_text(event.detected_at),
+                event.kind.value,
+                event.old_value,
+                event.new_value,
+            )
+            for event in events
+        ],
+    )
+
+
+def load_latest_listing_events(connection: sqlite3.Connection, category_id: str) -> list[ListingEvent]:
+    """The events of the category's most recent run that logged any (the latest `detected_at`), oldest id first."""
+    rows = connection.execute(
+        """
+        SELECT category_id, listing_id, detected_at, kind, old_value, new_value FROM listing_events
+        WHERE category_id = ?
+          AND detected_at = (SELECT MAX(detected_at) FROM listing_events WHERE category_id = ?)
+        ORDER BY id
+        """,
+        (category_id, category_id),
+    )
+    return [
+        ListingEvent(
+            category_id=row[0],
+            listing_id=row[1],
+            detected_at=from_text(row[2]),
+            kind=ChangeKind(row[3]),
+            old_value=row[4],
+            new_value=row[5],
+        )
+        for row in rows
+    ]
+
+
+def load_watched_listing_details(
+    connection: sqlite3.Connection, category_id: str
+) -> list[tuple[WatchedListing, ListingDetail]]:
+    """Every watched listing of the category that has a cached detail, with that detail (the page as last fetched; a
+    deleted listing keeps its last one), ordered by price (no price last), then listing id."""
+    rows = connection.execute(
+        """
+        SELECT watched.category_id, watched.listing_id, watched.status, watched.price, watched.content_hash,
+               watched.first_seen_at, watched.last_checked_at, cached.json
+        FROM watched_listings AS watched
+        JOIN listing_detail_cache AS cached ON cached.listing_id = watched.listing_id
+        WHERE watched.category_id = ?
+        ORDER BY watched.price IS NULL, watched.price, watched.listing_id
+        """,
+        (category_id,),
+    )
+    return [(_watched_listing_from_tuple(row), ListingDetail.model_validate_json(row[7])) for row in rows]
+
+
+def _watched_listing_from_tuple(row: tuple) -> WatchedListing:
+    return WatchedListing(
+        category_id=row[0],
+        listing_id=row[1],
+        status=ListingStatus(row[2]),
+        price=row[3],
+        content_hash=row[4],
+        first_seen_at=from_text(row[5]),
+        last_checked_at=from_text(row[6]),
+    )
 
 
 # --- listings --------------------------------------------------------------
