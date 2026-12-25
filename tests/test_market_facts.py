@@ -3,7 +3,13 @@
 from datetime import UTC, datetime, timedelta
 
 from carousearch.agent.extraction import FieldSpec
-from carousearch.market.facts import fields_key, listings_needing_facts, tracked_listing_block, typed_facts
+from carousearch.market.facts import (
+    fields_key,
+    listings_needing_facts,
+    tracked_listing_block,
+    typed_facts,
+    watched_listings_needing_facts,
+)
 from carousearch.storage import ListingFacts, ListingRow
 
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -76,6 +82,28 @@ def test_a_listing_changed_after_its_facts_is_read_again() -> None:
     }
 
     assert listings_needing_facts(rows, facts) == ["1"]
+
+
+# --- watched_listings_needing_facts ---------------------------------------------------
+
+
+def test_watched_listings_without_facts_need_reading_in_the_order_given() -> None:
+    facts = {"1": ListingFacts("1", {"variant": "A"}, NOON)}
+
+    assert watched_listings_needing_facts(["3", "1", "2"], facts, {"3": NOON, "1": NOON}) == ["3", "2"]
+
+
+def test_a_watched_listing_with_a_version_newer_than_its_facts_is_read_again() -> None:
+    facts = {listing_id: ListingFacts(listing_id, {"variant": "A"}, NOON) for listing_id in ["newer", "older"]}
+    version_times = {"newer": NOON + timedelta(hours=1), "older": NOON - timedelta(hours=1)}
+
+    assert watched_listings_needing_facts(["older", "newer"], facts, version_times) == ["newer"]
+
+
+def test_a_watched_listing_with_facts_and_no_version_is_not_read_again() -> None:
+    facts = {"1": ListingFacts("1", {"variant": "A"}, NOON)}
+
+    assert watched_listings_needing_facts(["1"], facts, {}) == []
 
 
 # --- tracked_listing_block ------------------------------------------------------------
