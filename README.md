@@ -24,16 +24,20 @@ src/carousearch/
   carousell/categories.py, category_tree.json  Carousell's category tree, from a snapshot taken 2026-10-27
   photos.py              downsize a listing photo to a maximum width (Pillow, pure)
   storage.py             SQLite: seen_listings, listing_detail_cache, saved_searches, listings (upsert by content hash),
-                         listing_changes, harvest_runs, listing_facts (a price tracker's fields per listing)
+                         listing_changes, harvest_runs, listing_facts (a price tracker's fields per listing),
+                         price_statistics (a tracker's statistics per group, per refresh)
   market/hashing.py      content hash of a listing, hash of a search request (pure)
   market/limits.py       HarvestLimits (pages, age cutoff, page size)
   market/harvest.py      walks a search's pages into `listings` and records the run; reuses a recent identical run
   market/analysis.py     AnalysisSpec and the price statistics (pure)
   market/render.py       analysis result as text / JSON (pure)
-  market/tracker_spec.py TrackerSpec: a price tracker's searches, fields, keep rule and grouping; files in data/trackers/
+  market/tracker_spec.py TrackerSpec: a price tracker's searches or watched category, fields, keep rule and grouping;
+                         files in data/trackers/
   market/facts.py        the key a tracker's facts are stored under, which listings need reading, the listing block (pure)
-  market/tracker.py      refresh_tracker (harvest, listing pages, TRACKER_MODEL, listing_facts), load_tracked_listings
+  market/tracker.py      refresh_tracker (harvest and listing pages, or a watched category's stored pages;
+                         TRACKER_MODEL, listing_facts), load_tracked_listings
   market/price_ranges.py, price_range_render.py  price ranges per group, as text / JSON (pure)
+  market/price_statistics.py  price statistics per group and level (pure), and their CSV file
   screening/models.py    Tag, ResolvedPrice, ScreenedListing (the contract for --json and the web front end)
   screening/rules.py     title, description and price rules, and dollar-amount extraction (pure)
   screening/price_resolver.py  PriceResolver: the worker model through Pydantic AI, or Noop; prompt and checks are pure
@@ -616,6 +620,20 @@ The per-month table of low, median and high is no longer on the page; `carousear
 - The counts line's "N excluded" links to `/prices/<name>/excluded` (with `?group=<value>` on a group's page): every read listing the keep rule set aside, with the keep field's value that set it aside, its price and a link, so the model's judgement can be checked.
 - The price scale's top is fenced at the upper quartile plus three interquartile ranges, or the highest price when that is lower, so one placeholder price does not flatten every other bar. A bar past the fence is cut at the track's end; the numbers beside it stay exact. This applies to every tracker.
 - `carousearch track` prints the first two levels of a three-field tracker (the first field's groups, then the second field's); the third shows only on the page.
+
+**A tracker over a watched category** (built to [docs/PRICE_STATISTICS_PLAN.md](docs/PRICE_STATISTICS_PLAN.md); [docs/examples/market_statistics.example.json](docs/examples/market_statistics.example.json) is a full example):
+
+- A spec with `"watched_category": "<category id>"` instead of `searches` takes its listings from a category that [`carousearch scrape`](#scrape) watches: every listing whose status is open, not the sold or reserved ones. A spec has searches or a watched category, never both.
+- Run `carousearch scrape <category id>` first, and again whenever you want newer listings. `track` then makes no search and fetches no page: it reads the pages the scrape stored, whatever their age.
+- The model reads a listing once, and again when the scrape has stored a newer version of it (its status, price or content changed). A listing with no stored page counts as failed. `max_new_details` does not apply, because no page is fetched, so the first refresh reads the whole category with the model.
+- It cannot be the "like" of the page's Add form: a new tracker copies its template's first search, and this one has none.
+
+**Price statistics.** Every `carousearch track` refresh, of either kind of tracker, computes the count, mean, lowest, lower quartile (p25), median, upper quartile (p75) and highest price of each group:
+
+- Groups are formed at every level of `group_by`. With `["a", "b", "c"]` there are statistics per `a`, per `a` and `b`, and per `a`, `b` and `c`. A date field groups by year here (the pages and the printed report keep the month). The listings counted are those of the report: read, kept by the keep rule, with a price above 0.
+- They are added to the `price_statistics` table, one set of rows per refresh with the same `computed_at`, so the market can be followed over time.
+- The latest set is written to `data/statistics/<tracker name>.csv`, replacing the previous file: `computed_at`, one column per `group_by` field (empty beyond the group's level), then `listing_count`, `mean`, `minimum`, `p25`, `median`, `p75`, `maximum` in whole dollars. A group with fewer than five listings shows only its count, lowest and highest price: a mean or quartiles of so few would mislead. The table keeps them all.
+- `--report-only` and the web app's Refresh store and write nothing.
 
 ## Outreach: offer messages to sellers
 

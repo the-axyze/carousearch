@@ -1,6 +1,7 @@
 """The tracker job routes and the job on the /prices pages, through FastAPI's TestClient over FakeCarousell, a
 scripted tracker model and a temporary data folder. No network, no model calls."""
 
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,8 @@ from carousearch.web.view_models import RATE_LIMITED_MESSAGE, ErrorMessage
 from fake_carousell import SEARCH_PATH, FakeCarousell
 from tracker_examples import (
     NOW,
+    TEMPLATE_VALUES,
+    WATCHED_CATEGORY,
     TrackerModel,
     blocked_response,
     drafted_fields,
@@ -233,6 +236,18 @@ def test_a_bad_title_or_an_unknown_template_is_refused(tmp_path: Path) -> None:
     assert all(TITLE_PROBLEM_MESSAGE.text in response.text for response in bad_titles)
     assert unknown_template.status_code == 422 and UNKNOWN_TEMPLATE_MESSAGE.text in unknown_template.text
     assert services.tracker_jobs.active() is None
+
+
+def test_a_tracker_over_a_watched_category_cannot_be_the_template(tmp_path: Path) -> None:
+    services = services_for(tmp_path)
+    values = {**TEMPLATE_VALUES, "name": "watched-tracker", "searches": [], "watched_category": WATCHED_CATEGORY}
+    (tmp_path / "trackers" / "watched-tracker.json").write_text(json.dumps(values), encoding="utf-8")
+
+    with open_client(services) as client:
+        response = add(client, "Other item 2", like="watched-tracker")
+
+    assert response.status_code == 422 and UNKNOWN_TEMPLATE_MESSAGE.text in response.text
+    assert services.tracker_jobs.active() is None and services.tracker_jobs.latest_for("other-item-2") is None
 
 
 def test_an_add_with_no_listings_says_so_and_saves_nothing(tmp_path: Path) -> None:

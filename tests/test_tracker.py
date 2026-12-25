@@ -18,12 +18,13 @@ from carousearch.agent.extraction import FieldSpec
 from carousearch.carousell.errors import CarousellBlockedError
 from carousearch.market import tracker
 from carousearch.market.facts import fields_key
-from carousearch.market.tracker import load_tracked_listings, refresh_tracker
+from carousearch.market.listing_watch import ListingStatus
+from carousearch.market.tracker import load_tracked_listings, refresh_tracker, tracker_updated_at
 from carousearch.market.tracker_spec import TrackerSpec
 
 from fake_carousell import FakeCarousell
 from fixture_files import listing_cards, load_json_fixture
-from tracker_examples import blocked_response
+from tracker_examples import WATCHED_CATEGORY, blocked_response, seed_watched_listings
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 DETAIL_PATH = re.compile(r"/listings/(\d+)/detail/")
@@ -42,6 +43,9 @@ SPEC = TrackerSpec.model_validate(
         "keep": {"field": "kind", "values": ["whole"]},
         "group_by": ["variant"],
     }
+)
+WATCHED_SPEC = TrackerSpec.model_validate(
+    SPEC.model_dump(exclude={"searches"}) | {"watched_category": WATCHED_CATEGORY}
 )
 
 
@@ -302,3 +306,116 @@ def test_an_error_raised_by_progress_stops_the_refresh(connection) -> None:
 
     assert len(carousell.detail_requests) == 2
     assert stored_facts(connection, extractor) == {}
+
+
+# --- a watched category -------------------------------------------------------------------------------------------
+
+
+def refresh_watched(connection, extractor, clock_time=NOW, spec=WATCHED_SPEC, progress=None):
+    """A refresh of the watched tracker; it must not make a Carousell request."""
+    carousell = FakeCarousell()
+    result = refresh(carousell, connection, extractor, spec=spec, clock_time=clock_time, progress=progress)
+    assert carousell.requests == []
+    return result
+
+
+def test_a_watched_refresh_reads_every_open_listing_from_its_stored_page(connection) -> None:
+    long_ago = NOW - timedelta(days=60)
+    seed_watched_listings(connection, ["2", "1", "3"], long_ago)
+    extractor = FakeExtractor(all_whole(["1", "2", "3"]))
+
+    result = refresh_watched(connection, extractor)
+
+    assert result.run_ids == [] and result.details_fetched == 0
+    assert result.listing_ids == ["1", "2", "3"]
+    assert extractor.calls == [["1", "2", "3"]]
+    assert result.facts_saved == 3
+    assert result.failed_listing_ids == [] and result.waiting_listing_ids == []
+    assert set(stored_facts(connection, extractor)) == {"1", "2", "3"}
+
+
+def test_only_open_listings_are_read_and_loaded(connection) -> None:
+    seed_watched_listings(connection, ["1"], NOW)
+    seed_watched_listings(connection, ["2"], NOW, ListingStatus.SOLD)
+    seed_watched_listings(connection, ["3"], NOW, ListingStatus.RESERVED)
+    extractor = FakeExtractor(all_whole(["1", "2", "3"]))
+
+    refresh_watched(connection, extractor)
+    tracked = load_tracked_listings(connection, WATCHED_SPEC, fields_key(WATCHED_SPEC.fields, extractor.model_name))
+
+    assert extractor.calls == [["1"]]
+    assert [(item.row.listing_id, item.facts) for item in tracked] == [("1", {"kind": "whole", "variant": "A"})]
+
+
+def test_a_second_watched_refresh_reads_nothing(connection) -> None:
+    seed_watched_listings(connection, ["1", "2"], NOW)
+    extractor = FakeExtractor(all_whole(["1", "2"]))
+    refresh_watched(connection, extractor)
+
+    result = refresh_watched(connection, extractor, clock_time=NOW + timedelta(days=1))
+
+    assert result.facts_saved == 0
+    assert len(extractor.calls) == 1
+
+
+def test_a_watched_listing_with_a_newer_version_is_read_again(connection) -> None:
+    seed_watched_listings(connection, ["1", "2"], NOW)
+    extractor = FakeExtractor(all_whole(["1", "2"]))
+    refresh_watched(connection, extractor)
+    seed_watched_listings(connection, ["2"], NOW + timedelta(days=1), price=90.0)
+
+    refresh_watched(connection, extractor, clock_time=NOW + timedelta(days=2))
+
+    assert extractor.calls == [["1", "2"], ["2"]]
+
+
+def test_a_watched_listing_without_a_stored_page_or_row_is_failed(connection) -> None:
+    seed_watched_listings(connection, ["1", "2", "3"], NOW)
+    connection.execute("DELETE FROM listing_detail_cache WHERE listing_id = '2'")
+    connection.execute("DELETE FROM listings WHERE listing_id = '3'")
+    extractor = FakeExtractor(all_whole(["1", "2", "3"]))
+
+    result = refresh_watched(connection, extractor)
+
+    assert result.failed_listing_ids == ["2", "3"]
+    assert extractor.calls == [["1"]]
+
+
+def test_a_watched_refresh_ignores_max_new_details(connection) -> None:
+    seed_watched_listings(connection, ["1", "2", "3"], NOW)
+    spec = WATCHED_SPEC.model_copy(update={"max_new_details": 1})
+
+    result = refresh_watched(connection, FakeExtractor(all_whole(["1", "2", "3"])), spec=spec)
+
+    assert result.facts_saved == 3 and result.waiting_listing_ids == []
+
+
+def test_progress_is_called_once_per_watched_listing_read(connection) -> None:
+    seed_watched_listings(connection, ["1", "2"], NOW)
+    calls: list[tuple[int, int]] = []
+
+    refresh_watched(connection, FakeExtractor(all_whole(["1", "2"])),
+                    progress=lambda done, total: calls.append((done, total)))
+
+    assert calls == [(0, 2), (1, 2)]
+
+
+# --- tracker_updated_at -------------------------------------------------------------------------------------------
+
+
+def test_a_search_tracker_was_updated_when_its_harvest_finished(connection) -> None:
+    refresh(TrackerCarousell({None: search_page(["1"], None)}), connection, FakeExtractor(all_whole(["1"])))
+
+    assert tracker_updated_at(connection, SPEC) == NOW
+
+
+def test_a_watched_tracker_was_updated_when_its_category_was_last_checked(connection) -> None:
+    seed_watched_listings(connection, ["1"], NOW)
+    seed_watched_listings(connection, ["2"], NOW + timedelta(hours=1), ListingStatus.SOLD)
+
+    assert tracker_updated_at(connection, WATCHED_SPEC) == NOW + timedelta(hours=1)
+
+
+def test_a_tracker_with_nothing_collected_has_no_updated_time(connection) -> None:
+    assert tracker_updated_at(connection, SPEC) is None
+    assert tracker_updated_at(connection, WATCHED_SPEC) is None

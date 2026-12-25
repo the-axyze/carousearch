@@ -1,6 +1,6 @@
-"""A tracker spec: the searches to harvest for one tracked item, the fields to read from each listing, which listings
-to keep and how to group them (one to three group_by fields; with three, the first splits the tracker into groups shown
-one at a time). One JSON file per tracker, in <data dir>/trackers/.
+"""A tracker spec: where its listings come from (searches to harvest, or a category `carousearch scrape` watches), the
+fields to read from each listing, which listings to keep and how to group them (one to three group_by fields; with
+three, the first splits the tracker into groups shown one at a time). One JSON file per tracker, in <data dir>/trackers/.
 
 The model, its validators and `spec_name_for` are pure. `load_tracker_spec`, `list_tracker_specs`, `find_tracker_spec`
 and `save_tracker_spec` do file I/O.
@@ -35,7 +35,10 @@ class TrackerSpec(BaseModel):
 
     name: str = Field(pattern=r"^[a-z0-9-]{1,40}$")  # the file name and the URL part
     title: str = Field(min_length=1, max_length=60)  # shown as the page heading
-    searches: list[SearchRequest] = Field(min_length=1, max_length=3)
+    searches: list[SearchRequest] = Field(default_factory=list, max_length=3)
+    # A category `carousearch scrape` watches: the tracker reads that category's open listings instead of harvesting
+    # searches of its own. A spec has searches or a watched category, not both.
+    watched_category: str | None = Field(default=None, pattern=r"^\d+$")
     limits: HarvestLimits = Field(default_factory=HarvestLimits)
     fields: list[FieldSpec] = Field(min_length=1, max_length=8)
     keep: KeepRule | None = None
@@ -59,7 +62,9 @@ class TrackerSpec(BaseModel):
         return fields
 
     @model_validator(mode="after")
-    def group_by_and_keep_name_fields(self) -> "TrackerSpec":
+    def source_group_by_and_keep_are_valid(self) -> "TrackerSpec":
+        if bool(self.searches) == (self.watched_category is not None):
+            raise ValueError("a tracker needs searches or a watched_category, not both")
         fields_by_name = {field.name: field for field in self.fields}
         for name in self.group_by:
             if name not in fields_by_name:

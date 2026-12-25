@@ -8,6 +8,7 @@ specs, their typing and the description cut are agent/extraction.py's and agent/
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from typing import Any
 
 from carousearch.agent.extraction import FieldSpec, coerce_value
@@ -32,6 +33,18 @@ def listings_needing_facts(rows: Sequence[ListingRow], facts: Mapping[str, Listi
         row.listing_id
         for row in rows
         if row.listing_id not in facts or facts[row.listing_id].extracted_at < row.last_changed_at
+    ]
+
+
+def watched_listings_needing_facts(
+    listing_ids: Sequence[str], facts: Mapping[str, ListingFacts], version_times: Mapping[str, datetime]
+) -> list[str]:
+    """The ids with no facts, or whose latest stored version is newer than their facts, in the order given."""
+    return [
+        listing_id
+        for listing_id in listing_ids
+        if listing_id not in facts
+        or (listing_id in version_times and version_times[listing_id] > facts[listing_id].extracted_at)
     ]
 
 

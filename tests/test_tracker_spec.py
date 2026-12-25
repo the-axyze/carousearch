@@ -38,6 +38,12 @@ def spec_values(**overrides: Any) -> dict[str, Any]:
     return values
 
 
+def watched_spec_values(**overrides: Any) -> dict[str, Any]:
+    values = spec_values(watched_category="1234", **overrides)
+    del values["searches"]
+    return values
+
+
 def write_spec(directory: Path, values: dict[str, Any]) -> Path:
     path = directory / f"{values['name']}.json"
     path.write_text(json.dumps(values), encoding="utf-8")
@@ -92,6 +98,35 @@ def test_keep_values_must_be_enum_values():
 def test_searches_must_not_have_a_page_cursor():
     with pytest.raises(ValidationError, match="page_cursor"):
         TrackerSpec.model_validate(spec_values(searches=[{"query": "test item", "page_cursor": "abc"}]))
+
+
+def test_a_spec_with_searches_has_no_watched_category():
+    spec = TrackerSpec.model_validate(spec_values())
+
+    assert [search.query for search in spec.searches] == ["test item"]
+    assert spec.watched_category is None
+
+
+def test_a_watched_category_replaces_the_searches():
+    spec = TrackerSpec.model_validate(watched_spec_values())
+
+    assert spec.watched_category == "1234"
+    assert spec.searches == []
+
+
+def test_searches_and_a_watched_category_together_are_rejected():
+    with pytest.raises(ValidationError, match="searches or a watched_category, not both"):
+        TrackerSpec.model_validate(spec_values(watched_category="1234"))
+
+
+def test_neither_searches_nor_a_watched_category_is_rejected():
+    with pytest.raises(ValidationError, match="searches or a watched_category, not both"):
+        TrackerSpec.model_validate(spec_values(searches=[]))
+
+
+def test_a_watched_category_must_be_numeric():
+    with pytest.raises(ValidationError, match="watched_category"):
+        TrackerSpec.model_validate(watched_spec_values() | {"watched_category": "some-category"})
 
 
 def test_name_must_fit_a_file_name_and_a_url():
@@ -177,6 +212,14 @@ def test_a_saved_spec_loads_back_equal(tmp_path):
     path = save_tracker_spec(directory, spec)
 
     assert path == directory / "test-tracker.json"
+    assert load_tracker_spec(path) == spec
+
+
+def test_a_saved_watched_spec_loads_back_equal(tmp_path):
+    spec = TrackerSpec.model_validate(watched_spec_values())
+
+    path = save_tracker_spec(tmp_path, spec)
+
     assert load_tracker_spec(path) == spec
 
 

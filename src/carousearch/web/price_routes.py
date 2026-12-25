@@ -35,7 +35,7 @@ from carousearch.market.price_ranges import (
     listings_in_group,
     price_range_report,
 )
-from carousearch.market.tracker import latest_tracker_runs, load_tracked_listings
+from carousearch.market.tracker import load_tracked_listings, tracker_updated_at
 from carousearch.market.tracker_spec import (
     TRACKERS_DIR_NAME,
     TrackerSpec,
@@ -76,7 +76,7 @@ TrackerName = Annotated[str, PathParameter(pattern=r"^[a-z0-9-]{1,40}$")]
 @dataclass(frozen=True)
 class LoadedTracker:
     report: PriceRangeReport  # one group's report when a group was asked for and the spec has a group index
-    updated_at: datetime | None  # when its latest harvest finished; None before the first refresh
+    updated_at: datetime | None  # when its listings were last collected; None when they never were
     spec: TrackerSpec  # the tracker's own spec, with all its group fields
 
 
@@ -104,7 +104,8 @@ async def start_tracker_add(
 ) -> HTMLResponse:
     """Start a job that makes a tracker like `like` for `title`, and send the browser to the new tracker's page; a
     title whose name has a spec already goes to that page with no job. Refused: not from the page (403), public
-    demo (403), off or no key (409), a bad title (422), an unknown template (422), a job running (409)."""
+    demo (403), off or no key (409), a bad title (422), an unknown template or one that watches a category (422),
+    a job running (409)."""
     refusal = refuse_unless_from_the_page(request) or refuse_when_off(request, services)
     if refusal is not None:
         return refusal
@@ -117,7 +118,7 @@ async def start_tracker_add(
     if tracker_spec_path(trackers_dir, name).exists():
         return go_to(tracker_url(name))
     template = await run_in_threadpool(find_tracker_spec, trackers_dir, like)
-    if template is None:
+    if template is None or template.watched_category is not None:  # a new tracker copies its template's search
         return prices_message(request, UNKNOWN_TEMPLATE_MESSAGE, 422)
     refusal = refuse_while_a_job_runs(request, services)
     if refusal is not None:
@@ -298,8 +299,7 @@ def load_tracker(
         report = group_report(spec, tracked, group_key, now)
     else:
         report = price_range_report(spec, tracked, now)
-    finished_times = [run.finished_at for run in latest_tracker_runs(connection, spec) if run.finished_at is not None]
-    return LoadedTracker(report, max(finished_times, default=None), spec)
+    return LoadedTracker(report, tracker_updated_at(connection, spec), spec)
 
 
 def load_excluded_listings(
