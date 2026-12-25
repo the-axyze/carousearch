@@ -60,6 +60,6 @@ line-length = 120
 known-first-party = ["carousearch"]
 # Helper modules that pytest imports from the tests/ folder.
 known-local-folder = [
-    "fake_carousell", "fake_mcp_services", "fixture_files", "outreach_examples", "plan_examples", "scripted_model",
-    "scripted_worker", "tracker_examples",
+    "fake_carousell", "fake_mcp_services", "fixture_files", "outreach_examples", "plan_examples", "scrape_examples",
+    "scripted_model", "scripted_worker", "tracker_examples",
 ]

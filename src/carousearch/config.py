@@ -25,6 +25,7 @@ from carousearch.language_models import (
 
 DATA_DIR_ENVIRONMENT_VARIABLE = "CAROUSEARCH_DATA_DIR"
 DATABASE_FILE_NAME = "carousearch.db"
+SCRAPES_FOLDER_NAME = "scrapes"  # one CSV file per scraped category
 CANARY_LOG_FILE_NAME = "canary.log"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]

@@ -467,6 +467,15 @@ The data is ready: each sent `outreach_messages` row has its `chat_url` and empt
 - P3: price history over time (keep each refresh's report, or per-listing price changes from `listing_changes`, and show the trend per group).
 - P4: reading photos (some sellers state a field only in a photo; a photo judge on the worker model, within a per-refresh budget).
 
+### 4.11 Category scrape (built 2026-12-26, branch feature/category-scrape)
+
+**What exists.** Built to [CATEGORY_SCRAPE_PLAN.md](CATEGORY_SCRAPE_PLAN.md), steps 1 to 8: `carousearch scrape <category id> [--detail-max-age-hours N] [--output FILE]`. `market/price_bands.py` splits the category until every band's count is exact, `market/category_scrape.py` walks the bands with `harvest` and stores every listing's detail, `market/scrape_report.py` prints reported against collected per band, and `market/scrape_export.py` writes the CSV. `ListingDetail.display_fields` holds the text fields the listing page shows; details cached before 2026-12-26 have none until they are fetched again. 1485 offline tests pass (1425 before). The first live scrape is still to be run, by the orchestrating session.
+
+**Not built.**
+- Likes and want counts over time (needs a snapshot per run; today a rerun overwrites the stored detail).
+- Sold detection.
+- A schedule.
+
 ## 5. Open questions for the owner
 
 Each has the default that will be assumed if there is no answer.

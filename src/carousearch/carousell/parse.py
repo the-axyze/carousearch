@@ -219,12 +219,12 @@ def parse_listing_detail_response(response_json: Any) -> ListingDetail:
         meta = screen.get("meta") if isinstance(screen, dict) else None
         listing_json = meta.get("default_value") if isinstance(meta, dict) else None
         if isinstance(listing_json, dict) and "id" in listing_json:
-            return parse_listing_detail(listing_json)
+            return parse_listing_detail(listing_json, listing_display_fields(screen))
     raise CarousellSchemaError("missing key 'data.screens[].meta.default_value' holding the listing")
 
 
-def parse_listing_detail(listing_json: dict) -> ListingDetail:
-    """Parse the listing object found at `data.screens[0].meta.default_value`."""
+def parse_listing_detail(listing_json: dict, display_fields: dict[str, str] | None = None) -> ListingDetail:
+    """Parse the listing object found at `data.screens[0].meta.default_value`; `display_fields` are its screen's."""
     listing_id = str(require_key(listing_json, "id", "listing"))
     location = f"listing[{listing_id}]"
     price_text = str(require_key(listing_json, "price", location))
@@ -265,6 +265,7 @@ def parse_listing_detail(listing_json: dict) -> ListingDetail:
         category_id=_optional_string(collection.get("id")),
         category_name=collection.get("name") or collection.get("display_name"),
         attributes=listing_attributes(listing_json.get("listing_attributes")),
+        display_fields=display_fields or {},
     )
 
 
@@ -280,6 +281,26 @@ def listing_attributes(attributes: Any) -> dict[str, str]:
         str(name): value.strip()
         for name, value in attributes.items()
         if name not in NON_FIELD_ATTRIBUTES and isinstance(value, str) and value.strip()
+    }
+
+
+def listing_display_fields(screen: Mapping[str, Any]) -> dict[str, str]:
+    """The text fields a listing-detail screen shows, by Carousell field name: every `groups[].fields[]` entry whose
+    `meta.default_value` is a non-blank string, stripped. Fields holding lists or objects (photos, meet-ups, the
+    seller panel) are left out; the listing object already carries them."""
+    metas = [
+        field["meta"]
+        for group in screen.get("groups") or []
+        if isinstance(group, dict)
+        for field in group.get("fields") or []
+        if isinstance(field, dict) and isinstance(field.get("meta"), dict)
+    ]
+    return {
+        meta["field_name"]: meta["default_value"].strip()
+        for meta in metas
+        if isinstance(meta.get("field_name"), str)
+        and isinstance(meta.get("default_value"), str)
+        and meta["default_value"].strip()
     }
 
 
