@@ -484,7 +484,17 @@ The data is ready: each sent `outreach_messages` row has its `chat_url` and empt
 - Likes and want counts over time.
 - A schedule.
 - Backfilling listings that left before the first watched run: the watch starts with that run.
-- The market price table that will read `watched_listings`.
+- The market price table that reads `watched_listings` (built since, section 4.13).
+
+### 4.13 Price statistics (built 2026-12-26, branch feature/price-statistics)
+
+**What exists.** Built to [PRICE_STATISTICS_PLAN.md](PRICE_STATISTICS_PLAN.md): a tracker spec has `searches` or a `watched_category`. For a watched category, `market/tracker.py` (`refresh_watched_tracker`) reads the open listings' stored pages with the tracker's model and makes no Carousell request. `market/price_statistics.py` computes each group's statistics at every level of `group_by`; `carousearch track` appends them to the `price_statistics` table (`load_latest_price_statistics` returns the latest set) and writes `data/statistics/<tracker name>.csv`. [examples/market_statistics.example.json](examples/market_statistics.example.json) is a full spec. 1630 offline tests pass (1580 before). The first refresh over a watched category is still to be run, by the orchestrating session.
+
+**Not built.**
+- A page or chart of the statistics' history.
+- Statistics from the web app's Refresh: only `carousearch track` stores them.
+- Sold listings' last asking prices as a second gauge.
+- A schedule (scrape, then track).
 
 ## 5. Open questions for the owner
 
