@@ -243,6 +243,45 @@ run 12: 212 listings, 5 pages, stopped: max_pages (37 new, 4 changed)
 
 A listing already in the table is overwritten only when its title, price or condition changed (a content hash decides); that change is also appended to `listing_changes` with the old and new price. Likes, the bump time and `last_seen_at` are refreshed on every pull. An identical search run in the last 30 minutes is reused instead of scraped again (`reused run 11: …`) when that run covered at least as much (it exhausted the pages, or fetched at least as many pages, or used the same or a longer age cutoff); pass `--no-reuse` to force a fresh pull. `--max-age-days N` stops once listings get older than N days and needs `--sort recent`.
 
+### scrape
+
+Pulls every listing of one category, given its collection id, with everything the listing page shows, and checks that nothing was missed. It uses no model and filters nothing.
+
+```
+$ carousearch scrape 1595
+Category 1595
+Price band            Reported  Collected
+S$0 to S$999               212        212
+S$1,000 to S$1,999         341        340  differs
+S$16,000 and up            120        120
+Total                      673        672
+Listings: 672 collected of 673 reported, 1 band differs
+Details: 660 fetched, 10 already stored, 2 failed (1234567890, 1234567891)
+Wrote 670 listings to /home/you/carousearch/data/scrapes/category-1595.csv
+```
+
+(The numbers are made up to show the layout.) Carousell shows an exact count only below 1,000, so the category is cut into price bands until every band's count is exact; each band is then walked page by page. `Reported` is Carousell's count just before the walk, `Collected` what the walk returned. A band can differ by a few when listings are added, sold or repriced during the run; the exit code is 0 either way. A detail that fails (usually a listing removed during the run) is counted and skipped; 5 failures in a row, or a block, stop the run.
+
+The cost is about 10 count requests, one request per 48 listings and one per listing, at the usual one request a second: a category of 2,500 listings takes 45 to 60 minutes. Progress goes to stderr. If a run stops, run it again: a listing whose stored detail is younger than `--detail-max-age-hours` (default 24) is not fetched again. Cards go to the `listings` table and details to the detail cache.
+
+The CSV file (UTF-8, one row per listing, overwritten by the next run; `--output` to write elsewhere) has these columns:
+
+| Columns | What they hold |
+|---|---|
+| `listing_id`, `listing_url`, `title`, `description` | the listing itself |
+| `price`, `currency`, `price_display`, `original_price` | the asking price as a number and as shown; the price before a markdown |
+| `like_count`, `people_want_this` | likes; the number in Carousell's "13 people also want this!" (empty when the page does not show it) |
+| `status`, `condition`, `category_id`, `category_name` | Carousell's status code, the condition label, the listing's own category |
+| `created_at`, `last_modified_at`, `expires_at` | ISO 8601 times |
+| `photo_count`, `photo_urls` | the URLs joined with ` \| ` |
+| `meetup_available`, `mailing_available`, `meetup_locations` | deal methods; the location names joined with ` \| ` |
+| `seller_username`, `seller_id`, `seller_type`, `seller_joined_at`, `seller_response_rate`, `seller_followers` | the seller |
+| `seller_rating`, `seller_review_count`, `seller_positive_reviews`, `seller_neutral_reviews`, `seller_negative_reviews` | the seller's reviews |
+| `seller_mobile_verified`, `seller_id_verified` | the seller's verification |
+| then one column per field the category's listing pages show | the text shown, under Carousell's own field name |
+
+A page field named like one of the fixed columns gets no column of its own; the fixed column wins.
+
 ### analyze
 
 Runs the searches in an analysis spec, then prints price statistics for the union of their listings: count, min, p25, median, p75 and max, overall and per group (the mean is in the `--json` output), with IQR outliers listed separately and excluded by default. The spec is JSON ([docs/examples/analysis_spec.example.json](docs/examples/analysis_spec.example.json)):

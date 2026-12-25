@@ -465,3 +465,23 @@ Made while building the phase 1 client, from the same home machine, with Python 
 9. **Cards carry extra fields** not listed in 4.3: `media[]`, `photos[]` with thumbnail sizes, `overlayContent.timestampContent` (same time as `aboveFold`), and sometimes `labelContent` (e.g. `{"text": "Good Deal"}`). Card ids are strings; detail ids are integers.
 10. **Bot User-Agent still challenged.** `GET /search/iphone` with `User-Agent: python-httpx/0.28.1` returned `403`, `cf-mitigated: challenge`, `<title>Just a moment...</title>` (saved as `tests/fixtures/cloudflare_challenge.json`).
 11. **Keyword is loose under some sorts.** "iphone 15 pro" in Mobile Phones with `mobile_storage` 256GB and sort Recent returned an iPhone 17 Pro Max and an iPhone 13 Pro on page 1. Use best match, or filter by `mobile_model`, when precision matters.
+
+---
+
+## 11. Category scrape probe (2026-12-26)
+
+Made while planning `carousearch scrape` ([CATEGORY_SCRAPE_PLAN.md](CATEGORY_SCRAPE_PLAN.md)): about 75 requests from the home machine at 1.0 s ± 0.3 s, no block.
+
+| Fact | Evidence |
+|---|---|
+| A category's count is exact only below 1,000 | collection 1595 with no price filter: `formattedTotal` `"1,000+"`, `total` 1000. With a price band: `"882"`, `"925"`, `"688"` |
+| A capped count always ends in `+` | `"1,000+"` (1595), `"5,000+"` (7100) |
+| The price filter takes cents and is inclusive | `price_max=4999.99` gave 882; `price_max=5000` gave 934; `price_min=price_max=5000` gave 52 (934 − 52 = 882) |
+| Walking a band returns exactly its count | band `price_min=10000`: 15 pages, 688 distinct ids, reported 688 |
+| The id set does not depend on the sort | same band, newest first and price high to low: the two sets of 688 ids are identical |
+| The condition filter changes nothing in this category | same band with the four used conditions: 688 |
+| A count request can use `page_size=1` | same totals as with 48 |
+| The detail response carries display fields that the listing object lacks | `data.screens[0].groups[].fields[]`, each with `meta.field_name` and `meta.default_value`. Seen: `make` (`"Yamaha"`), `vehicle_motorbike_type` (`"Scooter"`), `popular_listing_nudge` (`"13 people also want this!"`), `likes_count` (`"37 Likes"`), `meetup_description`, and copies of title, price, description, collection, time_created |
+| `popular_listing_nudge` is the "people want this" number | on 3 of 4 sampled listings (`"2 people also want this!"`, `"9 …"`, `"13 …"`); absent on the fourth |
+| Likes are the same on the card and the detail | 362 / 362, 342 / 342, 228 / 228 |
+| `offer_count` and `comments_count` carry nothing | 0 on listings with 228 to 362 likes; `offer_count` is only in the HTML page |

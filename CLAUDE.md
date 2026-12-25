@@ -9,7 +9,7 @@ The live plan, current state and open questions are in [docs/NEXT_STEPS.md](docs
 Every front end builds a `SearchRequest` and calls `CarousellClient`. Nothing else talks to Carousell, except outreach's browser (`outreach/browser.py`), which sends chat messages from the owner's logged-in Chromium profile under its own rules (see Hard constraints).
 
 ```
-front ends   cli.py (15 commands) · bot/ · web/ · mcp_server.py · agent/ (via mcp_server's tools)
+front ends   cli.py (16 commands) · bot/ · web/ · mcp_server.py · agent/ (via mcp_server's tools)
                  │
                  ▼
 shared core  SearchRequest (filters/schema.py) ──> CarousellClient (carousell/client.py) ──> carousell.sg
@@ -17,13 +17,13 @@ shared core  SearchRequest (filters/schema.py) ──> CarousellClient (carousel
 
 | Module | Job |
 |---|---|
-| `filters/schema.py` | `SearchRequest`, `Listing` (with the card's `description_snippet`), `ListingDetail` (with the seller-entered `attributes`), `SearchResult`, `CategoryFilter`: the shared data model (semantic enum values) |
+| `filters/schema.py` | `SearchRequest`, `Listing` (with the card's `description_snippet`), `ListingDetail` (with the seller-entered `attributes` and the page's `display_fields`), `SearchResult`, `CategoryFilter`: the shared data model (semantic enum values) |
 | `filters/payload.py` | `SearchRequest` to Carousell's search body; the only place with Carousell codes (pure) |
 | `carousell/client.py` | bootstrap (cookies + CSRF), `search`, `get_listing`, `get_photo`, `get_category_filters`; all Carousell network I/O through one `RateLimiter` |
 | `carousell/parse.py`, `errors.py`, `rate_limit.py`, `categories.py` | response parsing and block detection (pure), typed errors, 1.0 s ± 0.3 s pacing, the category tree snapshot (`category_tree.json`) |
 | `storage.py` | SQLite (`data/carousearch.db`): seen listings, detail cache, saved searches, price cache, judgement cache, market tables, `listing_facts` (a tracker's fields per listing) |
 | `screening/` | `rules.py` (pure tags), `models.py` (`Tag`, `ResolvedPrice`, `ScreenedListing`), `pipeline.py` (`screen_listings`, I/O injected), `price_resolver.py` (the worker model through Pydantic AI, or Noop), `store.py` |
-| `market/` | `harvest` (pages into `listings` + `harvest_runs`), `analysis` and `render` (pure statistics), `hashing`, `limits`; the price tracker: `tracker_spec` (`TrackerSpec`, files in `data/trackers/<spec name>.json`), `facts` (pure: fields key, which listings need reading, the listing block), `tracker` (`refresh_tracker` with the `TRACKER_MODEL` model, `load_tracked_listings`; I/O; a listing the model leaves out is retried next refresh), `price_ranges` (pure: the report by the first two `group_by` fields, one group's report of a three-field spec, the excluded listings) and `price_range_render` (pure); adding a tracker: `tracker_drafting` (pure: adapting a spec's fields to a new item), `field_drafter` (the one model call), `tracker_creation` (harvest and draft for a new tracker) |
+| `market/` | `harvest` (pages into `listings` + `harvest_runs`), `analysis` and `render` (pure statistics), `hashing`, `limits`; the category scrape: `price_bands` (pure: bands small enough for an exact count), `category_scrape` (`scrape_category`; I/O: ids per band, then every detail), `scrape_report` (pure: reported against collected) and `scrape_export` (pure rows, one CSV writer); the price tracker: `tracker_spec` (`TrackerSpec`, files in `data/trackers/<spec name>.json`), `facts` (pure: fields key, which listings need reading, the listing block), `tracker` (`refresh_tracker` with the `TRACKER_MODEL` model, `load_tracked_listings`; I/O; a listing the model leaves out is retried next refresh), `price_ranges` (pure: the report by the first two `group_by` fields, one group's report of a three-field spec, the excluded listings) and `price_range_render` (pure); adding a tracker: `tracker_drafting` (pure: adapting a spec's fields to a new item), `field_drafter` (the one model call), `tracker_creation` (harvest and draft for a new tracker) |
 | `photos.py`, `language_models.py` | downsize a photo for a model (pure, Pillow); vendor-neutral model strings and provider keys for the planner and worker tiers |
 | `canary.py`, `fixture_capture.py` | daily health check; dev command that refreshes `tests/fixtures/` |
 | `config.py`, `text_render.py`, `cli.py` | settings from `.env` (including `TRACKER_MODEL`, the price tracker's own model, default `openai:gpt-5.4-mini`), data dir, ports; terminal output; the `carousearch` command |
@@ -57,6 +57,7 @@ All of these except `whoami` and `--help` can reach carousell.sg. See the hard c
 .venv/bin/carousearch search "iphone 15" --price-max 900 [--screen] [--hide-multi-item] [--json]
 .venv/bin/carousearch listing <listing_id> [--json]
 .venv/bin/carousearch harvest "<query>" [search filters] [--max-pages N] [--max-age-days N] [--no-reuse]
+.venv/bin/carousearch scrape <category id> [--detail-max-age-hours N] [--output FILE]   # every listing, one request each
 .venv/bin/carousearch analyze --spec docs/examples/analysis_spec.example.json [--json]
 .venv/bin/carousearch track --spec <path or name> [--json] [--report-only]   # --report-only: stored data, no requests
 .venv/bin/carousearch canary                  # exit 0 = Carousell access works; appends to data/canary.log
@@ -78,7 +79,7 @@ On the owner's machine the bot and web app run under `nohup` (commands in docs/N
 ## Tests and checks
 
 ```bash
-.venv/bin/pytest                 # offline; 1425 passed, 1 deselected at 2026-12-01
+.venv/bin/pytest                 # offline; 1485 passed, 1 deselected at 2026-12-26
 .venv/bin/pytest -m live         # 1 test, about 5 real Carousell requests; owner's home machine only
 .venv/bin/ruff check src tests   # must print "All checks passed!"
 ```
