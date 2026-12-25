@@ -16,6 +16,9 @@ fields a price tracker read from each listing, per set of field specs and worker
 The category watch tables hold what `market.listing_watch` decides: `watched_listings` one row per listing of a
 scraped category with its state when last checked, `listing_versions` a full copy of a listing's page for every change,
 and `listing_events` the log of the changes.
+
+`price_statistics` holds the price statistics of a tracker's groups (`market.price_statistics`), one set of rows per
+refresh.
 """
 
 import json
@@ -24,7 +27,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from carousearch.filters.schema import Condition, Listing, ListingDetail, PostedOrBumpedKind, SearchRequest
 from carousearch.market.hashing import listing_content_hash
@@ -37,6 +40,9 @@ from carousearch.market.listing_watch import (
     WatchedListing,
 )
 from carousearch.screening.models import ResolvedPrice
+
+if TYPE_CHECKING:  # market.analysis, which market.price_statistics needs, imports this module
+    from carousearch.market.price_statistics import GroupStatistics
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS seen_listings (
@@ -160,6 +166,22 @@ CREATE TABLE IF NOT EXISTS listing_events (
     new_value   TEXT
 );
 CREATE INDEX IF NOT EXISTS listing_events_by_category ON listing_events (category_id, detected_at);
+CREATE TABLE IF NOT EXISTS price_statistics (
+    tracker_name  TEXT NOT NULL,
+    computed_at   TEXT NOT NULL,     -- the same for every row of one refresh
+    level         INTEGER NOT NULL,  -- how many group_by fields the group uses: 1, 2 or 3
+    group_1       TEXT NOT NULL,     -- the group's value of the spec's first group_by field
+    group_2       TEXT,              -- of the second; NULL at level 1
+    group_3       TEXT,              -- of the third; NULL at levels 1 and 2
+    listing_count INTEGER NOT NULL,
+    mean          REAL NOT NULL,
+    minimum       REAL NOT NULL,
+    p25           REAL NOT NULL,
+    median        REAL NOT NULL,
+    p75           REAL NOT NULL,
+    maximum       REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS price_statistics_by_tracker ON price_statistics (tracker_name, computed_at);
 """
 
 # SQLite limits the number of `?` parameters in one statement; stay well under the oldest default (999).
@@ -530,6 +552,25 @@ def load_watched_listing_details(
     return [(_watched_listing_from_tuple(row), ListingDetail.model_validate_json(row[7])) for row in rows]
 
 
+def load_latest_version_times(connection: sqlite3.Connection, listing_ids: Sequence[str]) -> dict[str, datetime]:
+    """When each listing's latest stored version was captured, by listing id; listings with none are left out."""
+    times_by_id: dict[str, datetime] = {}
+    unique_ids = list(dict.fromkeys(listing_ids))
+    for start in range(0, len(unique_ids), _QUERY_CHUNK_SIZE):
+        chunk = unique_ids[start : start + _QUERY_CHUNK_SIZE]
+        placeholders = ", ".join("?" * len(chunk))
+        for row in connection.execute(
+            f"""
+            SELECT listing_id, MAX(captured_at) FROM listing_versions
+            WHERE listing_id IN ({placeholders})
+            GROUP BY listing_id
+            """,
+            chunk,
+        ):
+            times_by_id[row[0]] = from_text(row[1])
+    return times_by_id
+
+
 def _watched_listing_from_tuple(row: tuple) -> WatchedListing:
     return WatchedListing(
         category_id=row[0],
@@ -539,6 +580,79 @@ def _watched_listing_from_tuple(row: tuple) -> WatchedListing:
         content_hash=row[4],
         first_seen_at=from_text(row[5]),
         last_checked_at=from_text(row[6]),
+    )
+
+
+# --- price_statistics --------------------------------------------------------
+
+
+def save_price_statistics(
+    connection: sqlite3.Connection, tracker_name: str, computed_at: datetime, statistics: Sequence["GroupStatistics"]
+) -> None:
+    """Append one refresh's statistics (one transaction)."""
+    with connection:
+        connection.executemany(
+            """
+            INSERT INTO price_statistics (
+                tracker_name, computed_at, level, group_1, group_2, group_3,
+                listing_count, mean, minimum, p25, median, p75, maximum
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [_price_statistics_values(tracker_name, computed_at, group) for group in statistics],
+        )
+
+
+def load_latest_price_statistics(
+    connection: sqlite3.Connection, tracker_name: str
+) -> tuple[datetime, list["GroupStatistics"]] | None:
+    """The statistics of the tracker's most recent refresh that stored any, in the order saved; None when none."""
+    rows = connection.execute(
+        """
+        SELECT computed_at, level, group_1, group_2, group_3, listing_count, mean, minimum, p25, median, p75, maximum
+        FROM price_statistics
+        WHERE tracker_name = ?
+          AND computed_at = (SELECT MAX(computed_at) FROM price_statistics WHERE tracker_name = ?)
+        ORDER BY rowid
+        """,
+        (tracker_name, tracker_name),
+    ).fetchall()
+    if not rows:
+        return None
+    return from_text(rows[0][0]), [_group_statistics_from_tuple(row) for row in rows]
+
+
+def _price_statistics_values(tracker_name: str, computed_at: datetime, group: "GroupStatistics") -> tuple:
+    level = len(group.group_values)
+    group_1, group_2, group_3 = (*group.group_values, None, None)[:3]
+    stats = group.stats
+    return (
+        tracker_name,
+        to_text(computed_at),
+        level,
+        group_1,
+        group_2,
+        group_3,
+        stats.count,
+        stats.mean,
+        stats.minimum,
+        stats.p25,
+        stats.median,
+        stats.p75,
+        stats.maximum,
+    )
+
+
+def _group_statistics_from_tuple(row: tuple) -> "GroupStatistics":
+    # Imported here because market.analysis imports this module.
+    from carousearch.market.analysis import PriceStats
+    from carousearch.market.price_statistics import GroupStatistics
+
+    level = row[1]
+    return GroupStatistics(
+        group_values=row[2 : 2 + level],
+        stats=PriceStats(
+            count=row[5], mean=row[6], minimum=row[7], p25=row[8], median=row[9], p75=row[10], maximum=row[11]
+        ),
     )
 
 
